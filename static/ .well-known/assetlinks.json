@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.railway.up.rom_ortho_mcqs_production_3d24d5ba.twa",
+      "sha256_cert_fingerprints": [
+        "08:46:18:EE:EC:5F:F5:83:15:6E:49:79:2B:0F:17:3C:AA:46:23:EB:F1:D6:25:AF:86:56:11:5F:AE:C4:60:89"
+      ]
+    }
+  }
+]
