@@ -1,0 +1,61 @@
+{
+  "name": "ROM – RANA'S Ortho MCQs",
+  "short_name": "ROM Ortho",
+  "description": "High-yield orthopaedic surgery MCQ bank across 15 specialties with Practice Mode, Timed Mock Exams, and Hybrid PDF/OCR Import.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f2940",
+  "theme_color": "#0f2940",
+  "lang": "en",
+  "categories": ["medical", "education"],
+  "icons": [
+    {
+      "src": "/static/icons/icon-96.png",
+      "sizes": "96x96",
+      "type": "image/png"
+    },
+    {
+      "src": "/static/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Practice MCQs",
+      "short_name": "Practice",
+      "description": "Launch an instant-feedback orthopaedic practice session",
+      "url": "/practice",
+      "icons": [{ "src": "/static/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Start Mock Exam",
+      "short_name": "Mock Exam",
+      "description": "Take a timed multi-category orthopaedic mock exam",
+      "url": "/exam",
+      "icons": [{ "src": "/static/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "MCQ Bank",
+      "short_name": "Bank",
+      "description": "Browse all 15 orthopaedic categories",
+      "url": "/bank",
+      "icons": [{ "src": "/static/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

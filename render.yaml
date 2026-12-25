@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: rom-ortho-mcqs
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false # Set your Supabase / PostgreSQL connection URL in Render Dashboard
+      - key: SECRET_KEY
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: ENVIRONMENT
+        value: production
+      - key: AUTO_CREATE_TABLES
+        value: "true"
+      - key: AUTO_SEED_DATA
+        value: "true"
+      - key: OCR_DPI
+        value: "250"
+      - key: OCR_MAX_PAGES
+        value: "60"
+      - key: MAX_UPLOAD_MB
+        value: "25"
+      - key: SUPER_ADMIN_EMAIL
+        sync: false
+      - key: SUPER_ADMIN_PASSWORD
+        sync: false
+      - key: SUPER_ADMIN_NAME
+        value: "Dr. Rana"

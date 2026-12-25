@@ -1,0 +1,17 @@
+.git
+.gitignore
+.env
+.env.*
+venv
+.venv
+__pycache__
+*.pyc
+tests
+*.md
+uploads
+.pytest_cache
+.vscode
+.idea
+*.db
+*.sqlite
+*.sqlite3

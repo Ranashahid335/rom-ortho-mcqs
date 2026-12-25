@@ -1,0 +1,208 @@
+"""PDF upload, hybrid pypdf + tesseract-ocr extraction, and bulk MCQ import routes."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from sqlalchemy import desc, select
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.database import get_db
+from app.models.entities import Category, MCQ, PdfUpload, User
+from app.schemas.dto import PdfBulkImportRequest
+from app.services.mcq_parser import parse_mcqs_from_text
+from app.services.pdf_extractor import extract_text_from_pdf, is_ocr_available
+from app.utils.audit import log_audit
+from app.utils.deps import require_editor_or_admin
+
+router = APIRouter(prefix="/api/pdf", tags=["pdf"])
+
+
+@router.get("/capabilities")
+def pdf_capabilities(_editor: User = Depends(require_editor_or_admin)) -> dict:
+    settings = get_settings()
+    return {
+        "pypdf_available": True,
+        "ocr_available": is_ocr_available(),
+        "max_upload_mb": settings.max_upload_mb,
+        "ocr_dpi": settings.ocr_dpi,
+        "ocr_max_pages": settings.ocr_max_pages,
+    }
+
+
+@router.get("/uploads")
+def list_uploads(
+    db: Session = Depends(get_db),
+    _editor: User = Depends(require_editor_or_admin),
+) -> list[dict]:
+    rows = db.scalars(select(PdfUpload).order_by(desc(PdfUpload.created_at)).limit(40)).all()
+    return [
+        {
+            "id": r.id,
+            "filename": r.filename,
+            "file_size_bytes": r.file_size_bytes,
+            "extraction_method": r.extraction_method,
+            "force_ocr": r.force_ocr,
+            "total_pages": r.total_pages,
+            "pypdf_pages": r.pypdf_pages,
+            "ocr_pages": r.ocr_pages,
+            "detected_mcq_count": r.detected_mcq_count,
+            "imported_mcq_count": r.imported_mcq_count,
+            "status": r.status,
+            "error_message": r.error_message,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.post("/extract")
+async def extract_pdf_mcqs(
+    file: UploadFile = File(...),
+    force_ocr: bool = Form(default=False),
+    db: Session = Depends(get_db),
+    editor: User = Depends(require_editor_or_admin),
+) -> dict:
+    """Upload a PDF, extract text with pypdf + tesseract-ocr, and return staged parsed MCQs."""
+    settings = get_settings()
+    filename = (file.filename or "upload.pdf").strip()
+    if not filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only PDF files (.pdf) are accepted.")
+
+    pdf_bytes = await file.read()
+    if not pdf_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(pdf_bytes) > settings.max_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File exceeds the {settings.max_upload_mb} MB limit.",
+        )
+    if not pdf_bytes[:10].lstrip().startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="Invalid PDF signature. File must be a real PDF.")
+
+    upload_record = PdfUpload(
+        filename=filename[:255],
+        file_size_bytes=len(pdf_bytes),
+        uploaded_by=editor.id,
+        force_ocr=force_ocr,
+        status="processing",
+    )
+    db.add(upload_record)
+    db.commit()
+    db.refresh(upload_record)
+
+    try:
+        extraction = extract_text_from_pdf(pdf_bytes, force_ocr=force_ocr)
+        cats = db.scalars(select(Category).order_by(Category.display_order)).all()
+        slug_to_id = {c.slug: c.id for c in cats}
+        parsed_mcqs = parse_mcqs_from_text(extraction.full_text, slug_to_id)
+
+        upload_record.extraction_method = extraction.extraction_method
+        upload_record.total_pages = extraction.total_pages
+        upload_record.pypdf_pages = extraction.pypdf_pages
+        upload_record.ocr_pages = extraction.ocr_pages
+        upload_record.detected_mcq_count = len(parsed_mcqs)
+        upload_record.status = "completed"
+        upload_record.extracted_text_preview = extraction.full_text[:12000]
+        db.commit()
+
+        log_audit(
+            db,
+            action="pdf_extracted",
+            actor=editor,
+            target_type="pdf_upload",
+            target_id=upload_record.id,
+            details={
+                "filename": upload_record.filename,
+                "method": extraction.extraction_method,
+                "detected_mcqs": len(parsed_mcqs),
+            },
+        )
+
+        return {
+            "upload_id": upload_record.id,
+            "filename": upload_record.filename,
+            "extraction_method": extraction.extraction_method,
+            "ocr_available": extraction.ocr_available,
+            "total_pages": extraction.total_pages,
+            "pypdf_pages": extraction.pypdf_pages,
+            "ocr_pages": extraction.ocr_pages,
+            "warnings": extraction.warnings,
+            "detected_mcq_count": len(parsed_mcqs),
+            "parsed_mcqs": parsed_mcqs,
+            "raw_text_preview": extraction.full_text[:8000],
+        }
+    except Exception as exc:
+        upload_record.status = "failed"
+        upload_record.error_message = str(exc)[:500]
+        db.commit()
+        raise HTTPException(
+            status_code=422,
+            detail=f"PDF extraction failed: {exc}",
+        )
+
+
+@router.post("/import", status_code=status.HTTP_201_CREATED)
+def import_staged_mcqs(
+    payload: PdfBulkImportRequest,
+    db: Session = Depends(get_db),
+    editor: User = Depends(require_editor_or_admin),
+) -> dict:
+    """Persist editor-reviewed MCQs extracted from a PDF into PostgreSQL."""
+    upload = db.scalar(select(PdfUpload).where(PdfUpload.id == payload.upload_id))
+    if not upload:
+        raise HTTPException(status_code=404, detail="PDF upload record not found.")
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="No MCQs selected for import.")
+
+    valid_cat_ids = set(db.scalars(select(Category.id)).all())
+    imported = 0
+
+    for item in payload.items:
+        if item.category_id not in valid_cat_ids:
+            continue
+        cleaned_opts = {
+            k.strip().upper(): (v or "").strip()
+            for k, v in item.options.items()
+            if (v or "").strip()
+        }
+        if len(cleaned_opts) < 2:
+            continue
+        correct = item.correct_option.strip().upper()
+        if correct not in cleaned_opts:
+            correct = next(iter(cleaned_opts.keys()))
+
+        db.add(
+            MCQ(
+                category_id=item.category_id,
+                question_text=item.question_text.strip(),
+                options=cleaned_opts,
+                correct_option=correct,
+                explanation=(item.explanation or "").strip(),
+                reference=(item.reference or f"Imported from {upload.filename}")[:255],
+                difficulty=item.difficulty,
+                status=item.status,
+                tags=["pdf-import"],
+                source_pdf_id=upload.id,
+                created_by=editor.id,
+                updated_by=editor.id,
+            )
+        )
+        imported += 1
+
+    upload.imported_mcq_count = (upload.imported_mcq_count or 0) + imported
+    db.commit()
+
+    log_audit(
+        db,
+        action="pdf_mcqs_imported",
+        actor=editor,
+        target_type="pdf_upload",
+        target_id=upload.id,
+        details={"imported_count": imported, "filename": upload.filename},
+    )
+    return {
+        "upload_id": upload.id,
+        "imported_count": imported,
+        "total_imported_from_pdf": upload.imported_mcq_count,
+    }

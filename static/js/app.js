@@ -1,0 +1,2003 @@
+/* ==========================================================================
+   ROM – RANA'S Ortho MCQs — Single-Page Application Logic
+   ========================================================================== */
+
+(() => {
+  "use strict";
+
+  const ROLE_LABELS = {
+    super_admin: "Super Admin",
+    authorized_editor: "Authorized Editor",
+    reader: "Reader",
+  };
+
+  const ROUTE_TITLES = {
+    "/": "Overview",
+    "/practice": "Practice Mode",
+    "/exam": "Mock Exam",
+    "/bank": "MCQ Bank",
+    "/upload": "PDF / OCR Import",
+    "/analytics": "Analytics & History",
+    "/admin": "Admin & RBAC",
+  };
+
+  const state = {
+    user: null,
+    categories: [],
+    route: "/",
+    dbHealthy: true,
+    deferredInstallPrompt: null,
+    // Practice session
+    practice: {
+      active: false,
+      questions: [],
+      index: 0,
+      answers: {}, // mcq_id -> { selected, is_correct }
+      config: { category_ids: [], difficulty: "", count: 10, mode: "all" },
+    },
+    // Mock exam session
+    exam: {
+      active: false,
+      attemptId: null,
+      title: "",
+      questions: [],
+      index: 0,
+      remainingSec: 0,
+      elapsedSec: 0,
+      timerHandle: null,
+      result: null,
+      config: { category_ids: [], question_count: 20, duration_minutes: 30, difficulty: "" },
+    },
+    // Bank filters
+    bank: { page: 1, category_id: "", difficulty: "", status: "", search: "", bookmarked_only: false },
+    // PDF staging
+    pdfStaging: null,
+  };
+
+  // ---------- Utilities ----------
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  function esc(val) {
+    if (val === null || val === undefined) return "";
+    return String(val)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function isEditorOrAdmin() {
+    return state.user && (state.user.role === "super_admin" || state.user.role === "authorized_editor");
+  }
+  function isSuperAdmin() {
+    return state.user && state.user.role === "super_admin";
+  }
+
+  function formatTime(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return h > 0 ? `${pad(h)}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+  }
+
+  function formatDate(iso) {
+    if (!iso) return "—";
+    try {
+      return new Date(iso).toLocaleDateString(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
+    } catch {
+      return iso;
+    }
+  }
+
+  function toast(msg, type = "info") {
+    const wrap = $("#toast-container");
+    const el = document.createElement("div");
+    el.className = `toast ${type === "success" ? "toast-success" : type === "error" ? "toast-error" : ""}`;
+    el.textContent = msg;
+    wrap.appendChild(el);
+    setTimeout(() => el.remove(), 3600);
+  }
+
+  async function api(path, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {});
+    if (opts.body && !(opts.body instanceof FormData)) {
+      headers["Content-Type"] = "application/json";
+      opts.body = typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body);
+    }
+    const res = await fetch(path, Object.assign({ credentials: "include" }, opts, { headers }));
+    let data = null;
+    const ct = res.headers.get("content-type") || "";
+    if (ct.includes("application/json")) {
+      data = await res.json();
+    } else if (!res.ok) {
+      data = { detail: await res.text() };
+    }
+    if (!res.ok) {
+      const msg = (data && (data.detail || data.message)) || `Request failed (${res.status})`;
+      throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+    }
+    return data;
+  }
+
+  // ---------- Modal ----------
+
+  function openModal(title, htmlContent) {
+    $("#modal-title").textContent = title;
+    $("#modal-body").innerHTML = htmlContent;
+    $("#modal-backdrop").classList.remove("hidden");
+  }
+  function closeModal() {
+    $("#modal-backdrop").classList.add("hidden");
+    $("#modal-body").innerHTML = "";
+  }
+
+  // ---------- Theme & PWA ----------
+
+  function initTheme() {
+    const saved = localStorage.getItem("rom_theme") || "light";
+    document.documentElement.setAttribute("data-theme", saved);
+    updateThemeIcon(saved);
+  }
+  function toggleTheme() {
+    const cur = document.documentElement.getAttribute("data-theme") || "light";
+    const next = cur === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("rom_theme", next);
+    updateThemeIcon(next);
+  }
+  function updateThemeIcon(theme) {
+    const svg = $("#theme-icon");
+    if (!svg) return;
+    svg.innerHTML =
+      theme === "dark"
+        ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/>'
+        : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>';
+  }
+
+  function initPWA() {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      state.deferredInstallPrompt = e;
+      const b1 = $("#install-pwa-btn");
+      const b2 = $("#install-pwa-auth-btn");
+      if (b1) b1.classList.remove("hidden");
+      if (b2) b2.style.display = "inline-block";
+    });
+    const doInstall = async () => {
+      if (!state.deferredInstallPrompt) return;
+      state.deferredInstallPrompt.prompt();
+      await state.deferredInstallPrompt.userChoice;
+      state.deferredInstallPrompt = null;
+      $("#install-pwa-btn")?.classList.add("hidden");
+      const b2 = $("#install-pwa-auth-btn");
+      if (b2) b2.style.display = "none";
+    };
+    $("#install-pwa-btn")?.addEventListener("click", doInstall);
+    $("#install-pwa-auth-btn")?.addEventListener("click", doInstall);
+  }
+
+  // ---------- Health & Auth Bootstrap ----------
+
+  async function checkHealth() {
+    try {
+      const h = await api("/api/health");
+      const connected = h.database && h.database.connected;
+      state.dbHealthy = connected;
+
+      const authBadge = $("#auth-db-status");
+      if (authBadge) {
+        authBadge.innerHTML = connected
+          ? `<span class="status-dot ok"></span> PostgreSQL Connected`
+          : `<span class="status-dot err"></span> PostgreSQL Disconnected`;
+      }
+      const warnBanner = $("#db-warning-banner");
+      if (warnBanner) {
+        if (!connected) {
+          warnBanner.textContent = `Database unavailable: ${h.database?.error || "Set DATABASE_URL to your PostgreSQL/Supabase connection string."}`;
+          warnBanner.classList.remove("hidden");
+        } else {
+          warnBanner.classList.add("hidden");
+        }
+      }
+      const pill = $("#db-pill");
+      if (pill) {
+        pill.textContent = connected ? "PostgreSQL" : "DB Offline";
+        pill.classList.toggle("degraded", !connected);
+      }
+      return connected;
+    } catch {
+      return false;
+    }
+  }
+
+  function showAuthScreen(defaultTab = "login") {
+    $("#app-shell").classList.add("hidden");
+    $("#auth-screen").classList.remove("hidden");
+    switchAuthTab(defaultTab);
+  }
+
+  function switchAuthTab(tab) {
+    $$(".auth-tab").forEach((b) => b.classList.toggle("active", b.dataset.authTab === tab));
+    $("#form-login").classList.toggle("hidden", tab !== "login");
+    $("#form-register").classList.toggle("hidden", tab !== "register");
+    $("#form-setup").classList.toggle("hidden", tab !== "setup");
+  }
+
+  async function checkSetupStatus() {
+    try {
+      const s = await api("/api/auth/setup-status");
+      const setupTab = $("#tab-setup");
+      if (s.needs_super_admin_setup) {
+        setupTab.classList.remove("hidden");
+        switchAuthTab("setup");
+      } else {
+        setupTab.classList.add("hidden");
+      }
+    } catch {
+      // ignore if DB unreachable yet
+    }
+  }
+
+  function applyUserChrome() {
+    const u = state.user;
+    if (!u) return;
+    $("#sidebar-user-name").textContent = u.full_name;
+    $("#sidebar-user-role").textContent = ROLE_LABELS[u.role] || u.role;
+    $("#user-avatar").textContent = (u.full_name || "R").trim().charAt(0).toUpperCase();
+
+    $$(".role-editor-only").forEach((el) => el.classList.toggle("hidden", !isEditorOrAdmin()));
+    $$(".role-admin-only").forEach((el) => el.classList.toggle("hidden", !isSuperAdmin()));
+  }
+
+  async function loadCategories() {
+    state.categories = await api("/api/categories");
+  }
+
+  async function enterApp(initialRoute) {
+    applyUserChrome();
+    $("#auth-screen").classList.add("hidden");
+    $("#app-shell").classList.remove("hidden");
+    try {
+      await loadCategories();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+    const target = ROUTE_TITLES[initialRoute] ? initialRoute : "/";
+    navigate(target, false);
+  }
+
+  async function handleLogout() {
+    stopExamTimer();
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+    } catch {
+      // ignore
+    }
+    state.user = null;
+    state.practice.active = false;
+    state.exam.active = false;
+    state.exam.result = null;
+    window.history.replaceState({}, "", "/login");
+    showAuthScreen("login");
+    toast("Signed out.");
+  }
+
+  // ---------- Routing ----------
+
+  function navigate(route, push = true) {
+    if ((route === "/upload" && !isEditorOrAdmin()) || (route === "/admin" && !isSuperAdmin())) {
+      toast("You do not have permission to access that section.", "error");
+      route = "/";
+    }
+    state.route = route;
+    if (push && window.location.pathname !== route) {
+      window.history.pushState({}, "", route);
+    }
+    $("#topbar-title").textContent = ROUTE_TITLES[route] || "ROM Ortho";
+    $$(".nav-item[data-route], .bnav-item[data-route]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.route === route);
+    });
+    if (route !== "/exam") {
+      // keep timer running in background if exam active
+    }
+    renderCurrentRoute();
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function renderCurrentRoute() {
+    switch (state.route) {
+      case "/":
+        renderOverview();
+        break;
+      case "/practice":
+        renderPractice();
+        break;
+      case "/exam":
+        renderExam();
+        break;
+      case "/bank":
+        renderBank();
+        break;
+      case "/upload":
+        renderUpload();
+        break;
+      case "/analytics":
+        renderAnalytics();
+        break;
+      case "/admin":
+        renderAdmin();
+        break;
+      default:
+        renderOverview();
+    }
+  }
+
+  // ---------- View: Overview ----------
+
+  async function renderOverview() {
+    const root = $("#view-root");
+    root.innerHTML = `<div class="empty-state">Loading orthopaedic overview…</div>`;
+    try {
+      const [overview, cats] = await Promise.all([api("/api/analytics/overview"), api("/api/categories")]);
+      state.categories = cats;
+
+      const firstName = (state.user.full_name || "Doctor").split(" ")[0];
+      root.innerHTML = `
+        <section class="hero-strip">
+          <div>
+            <h2>Welcome back, ${esc(firstName)}</h2>
+            <p>High-yield revision across ${overview.total_categories} orthopaedic specialties with ${overview.total_published_mcqs} published MCQs ready for Practice and Timed Mock Exams.</p>
+          </div>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-accent" id="hero-practice-btn">Start Practice</button>
+            <button type="button" class="btn btn-secondary" id="hero-exam-btn">Timed Mock Exam</button>
+            ${isEditorOrAdmin() ? `<button type="button" class="btn btn-secondary" id="hero-upload-btn">Upload PDF / OCR</button>` : ""}
+          </div>
+        </section>
+
+        <section class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">MCQs Practiced</div>
+            <div class="kpi-value">${overview.practiced_count}</div>
+            <div class="kpi-sub">Across all categories</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Practice Accuracy</div>
+            <div class="kpi-value">${overview.accuracy_percent}%</div>
+            <div class="kpi-sub">Overall mastery rate</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Mock Exams Taken</div>
+            <div class="kpi-value">${overview.mock_exams_taken}</div>
+            <div class="kpi-sub">Avg score: ${overview.avg_exam_score}%</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Saved Bookmarks</div>
+            <div class="kpi-value">${overview.bookmarks_count}</div>
+            <div class="kpi-sub">Ready for quick review</div>
+          </div>
+        </section>
+
+        <div class="section-header">
+          <h3>15 Orthopaedic Categories</h3>
+          <span class="muted" style="font-size:13px;">Click any specialty to launch Practice Mode</span>
+        </div>
+
+        <section class="category-grid">
+          ${cats
+            .map(
+              (c) => `
+            <button type="button" class="cat-card" data-cat-practice="${c.id}">
+              <div class="cat-top">
+                <span class="cat-code">${esc(c.short_code)}</span>
+                <span class="cat-count">${c.mcq_count} MCQ${c.mcq_count === 1 ? "" : "s"}</span>
+              </div>
+              <div class="cat-name">${esc(c.name)}</div>
+              <div class="cat-desc">${esc(c.description)}</div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px;" class="muted">
+                  <span>${c.attempted_count} practiced</span>
+                  <span>${c.accuracy_percent}%</span>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill" style="width:${c.accuracy_percent}%;"></div>
+                </div>
+              </div>
+            </button>`
+            )
+            .join("")}
+        </section>
+      `;
+
+      $("#hero-practice-btn").addEventListener("click", () => {
+        state.practice.active = false;
+        state.practice.config.category_ids = [];
+        state.practice.config.mode = "all";
+        navigate("/practice");
+      });
+      $("#hero-exam-btn").addEventListener("click", () => {
+        state.exam.active = false;
+        state.exam.result = null;
+        navigate("/exam");
+      });
+      $("#hero-upload-btn")?.addEventListener("click", () => navigate("/upload"));
+
+      $$("[data-cat-practice]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.practice.config.category_ids = [Number(btn.dataset.catPractice)];
+          state.practice.config.mode = "all";
+          state.practice.active = false;
+          navigate("/practice");
+          startPracticeSession();
+        });
+      });
+    } catch (err) {
+      root.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  }
+
+  // ---------- View: Practice Mode ----------
+
+  function renderPractice() {
+    if (state.practice.active) {
+      renderPracticeRunner();
+      return;
+    }
+    const root = $("#view-root");
+    const cfg = state.practice.config;
+    root.innerHTML = `
+      <div class="card setup-card">
+        <div class="section-header">
+          <div>
+            <h2>Configure Practice Session</h2>
+            <p class="muted" style="font-size:13.5px;margin-top:4px;">Instant feedback, detailed explanations, keyboard shortcuts (A–D, Arrow Right).</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Session Mode</label>
+          <div class="chip-grid" id="p-mode-chips">
+            ${[
+              ["all", "All Published MCQs"],
+              ["bookmarked", "Bookmarked Only"],
+              ["incorrect", "Missed / Incorrect Review"],
+            ]
+              .map(
+                ([val, label]) =>
+                  `<button type="button" class="chip ${cfg.mode === val ? "selected" : ""}" data-pmode="${val}">${label}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="p-count">Question Count</label>
+            <select id="p-count">
+              ${[5, 10, 15, 20, 30, 50]
+                .map((n) => `<option value="${n}" ${cfg.count === n ? "selected" : ""}>${n} Questions</option>`)
+                .join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label for="p-diff">Difficulty</label>
+            <select id="p-diff">
+              <option value="">All Difficulties</option>
+              <option value="easy" ${cfg.difficulty === "easy" ? "selected" : ""}>Easy</option>
+              <option value="medium" ${cfg.difficulty === "medium" ? "selected" : ""}>Medium</option>
+              <option value="hard" ${cfg.difficulty === "hard" ? "selected" : ""}>Hard</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <label>Filter Categories (leave unselected for all 15)</label>
+            <button type="button" class="btn-link" id="p-clear-cats">Clear selection</button>
+          </div>
+          <div class="chip-grid" id="p-cat-chips">
+            ${state.categories
+              .map(
+                (c) =>
+                  `<button type="button" class="chip ${cfg.category_ids.includes(c.id) ? "selected" : ""}" data-pcat="${c.id}">${esc(c.short_code)} · ${esc(c.name)}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+          <button type="button" class="btn btn-primary btn-lg" id="btn-start-practice">Begin Practice Session</button>
+        </div>
+      </div>
+    `;
+
+    $$("#p-mode-chips .chip").forEach((b) =>
+      b.addEventListener("click", () => {
+        cfg.mode = b.dataset.pmode;
+        renderPractice();
+      })
+    );
+    $$("#p-cat-chips .chip").forEach((b) =>
+      b.addEventListener("click", () => {
+        const id = Number(b.dataset.pcat);
+        if (cfg.category_ids.includes(id)) {
+          cfg.category_ids = cfg.category_ids.filter((x) => x !== id);
+        } else {
+          cfg.category_ids.push(id);
+        }
+        b.classList.toggle("selected");
+      })
+    );
+    $("#p-clear-cats").addEventListener("click", () => {
+      cfg.category_ids = [];
+      renderPractice();
+    });
+    $("#btn-start-practice").addEventListener("click", () => {
+      cfg.count = Number($("#p-count").value);
+      cfg.difficulty = $("#p-diff").value;
+      startPracticeSession();
+    });
+  }
+
+  async function startPracticeSession() {
+    const cfg = state.practice.config;
+    const params = new URLSearchParams({ count: String(cfg.count), mode: cfg.mode });
+    if (cfg.category_ids.length) params.set("category_ids", cfg.category_ids.join(","));
+    if (cfg.difficulty) params.set("difficulty", cfg.difficulty);
+
+    try {
+      const data = await api(`/api/mcqs/practice-session?${params.toString()}`);
+      if (!data.items.length) {
+        toast("No MCQs matched your practice filter.", "error");
+        state.practice.active = false;
+        renderPractice();
+        return;
+      }
+      state.practice.questions = data.items;
+      state.practice.index = 0;
+      state.practice.answers = {};
+      state.practice.active = true;
+      renderPracticeRunner();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function renderPracticeRunner() {
+    const root = $("#view-root");
+    const p = state.practice;
+    if (p.index >= p.questions.length) {
+      const total = p.questions.length;
+      const correct = Object.values(p.answers).filter((a) => a.is_correct).length;
+      const pct = total ? Math.round((correct / total) * 100) : 0;
+      root.innerHTML = `
+        <div class="card setup-card">
+          <div class="score-hero">
+            <div class="score-ring ${pct >= 60 ? "pass" : "fail"}">
+              <strong>${pct}%</strong>
+              <span>${correct}/${total}</span>
+            </div>
+            <div>
+              <h2>Practice Session Complete</h2>
+              <p class="muted" style="margin-top:6px;">You answered ${correct} out of ${total} questions correctly. Results have been saved to your PostgreSQL mastery profile.</p>
+              <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" id="p-new-btn">New Practice Set</button>
+                <button type="button" class="btn btn-secondary" id="p-review-btn">Review Questions</button>
+                <button type="button" class="btn btn-secondary" id="p-home-btn">Back to Overview</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      $("#p-new-btn").addEventListener("click", () => {
+        p.active = false;
+        renderPractice();
+      });
+      $("#p-review-btn").addEventListener("click", () => {
+        p.index = 0;
+        renderPracticeRunner();
+      });
+      $("#p-home-btn").addEventListener("click", () => navigate("/"));
+      return;
+    }
+
+    const q = p.questions[p.index];
+    const ans = p.answers[q.id];
+    const pctDone = Math.round(((p.index + 1) / p.questions.length) * 100);
+    const optKeys = Object.keys(q.options || {}).sort();
+
+    root.innerHTML = `
+      <div class="runner-single">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px;">
+          <button type="button" class="btn btn-secondary btn-sm" id="p-exit-btn">← End Session</button>
+          <span class="mono muted" style="font-size:13px;">Question ${p.index + 1} / ${p.questions.length}</span>
+        </div>
+        <div class="progress-track" style="margin-bottom:16px;">
+          <div class="progress-fill" style="width:${pctDone}%;"></div>
+        </div>
+
+        <article class="question-card">
+          <div class="q-meta-bar">
+            <div class="q-meta-left">
+              <span class="cat-code">${esc(q.category_code)}</span>
+              <span class="badge badge-neutral">${esc(q.category_name)}</span>
+              <span class="badge badge-${esc(q.difficulty)}">${esc(q.difficulty)}</span>
+            </div>
+            <button type="button" class="btn btn-sm ${q.is_bookmarked ? "btn-accent" : "btn-secondary"}" id="p-bookmark-btn">
+              ${q.is_bookmarked ? "★ Saved" : "☆ Bookmark"}
+            </button>
+          </div>
+
+          <div class="q-stem">${esc(q.question_text)}</div>
+
+          <div class="options-list">
+            ${optKeys
+              .map((key) => {
+                let cls = "option-btn";
+                if (ans) {
+                  if (key === q.correct_option) cls += " correct";
+                  else if (key === ans.selected) cls += " wrong";
+                }
+                return `
+                  <button type="button" class="${cls}" data-opt="${esc(key)}" ${ans ? "disabled" : ""}>
+                    <span class="opt-letter">${esc(key)}</span>
+                    <span>${esc(q.options[key])}</span>
+                  </button>`;
+              })
+              .join("")}
+          </div>
+
+          ${
+            ans
+              ? `
+            <div class="explanation-box">
+              <strong>${ans.is_correct ? "✓ Correct" : `✗ Incorrect — Correct Answer: ${esc(q.correct_option)}`}</strong>
+              <div>${esc(q.explanation || "No additional explanation provided for this question.")}</div>
+              ${q.reference ? `<div class="explanation-ref">Reference: ${esc(q.reference)}</div>` : ""}
+            </div>`
+              : ""
+          }
+
+          <div class="q-footer">
+            <button type="button" class="btn btn-secondary" id="p-prev-btn" ${p.index === 0 ? "disabled" : ""}>← Previous</button>
+            <button type="button" class="btn btn-primary" id="p-next-btn">${p.index === p.questions.length - 1 ? "Finish Summary" : "Next Question →"}</button>
+          </div>
+        </article>
+      </div>
+    `;
+
+    $("#p-exit-btn").addEventListener("click", () => {
+      p.active = false;
+      renderPractice();
+    });
+    $("#p-prev-btn").addEventListener("click", () => {
+      if (p.index > 0) {
+        p.index--;
+        renderPracticeRunner();
+      }
+    });
+    $("#p-next-btn").addEventListener("click", () => {
+      p.index++;
+      renderPracticeRunner();
+    });
+    $("#p-bookmark-btn").addEventListener("click", async () => {
+      try {
+        const res = await api(`/api/mcqs/${q.id}/bookmark`, { method: "POST" });
+        q.is_bookmarked = res.bookmarked;
+        renderPracticeRunner();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    $$(".option-btn[data-opt]").forEach((btn) => {
+      btn.addEventListener("click", () => choosePracticeOption(btn.dataset.opt));
+    });
+  }
+
+  async function choosePracticeOption(optKey) {
+    const p = state.practice;
+    const q = p.questions[p.index];
+    if (!q || p.answers[q.id]) return;
+
+    const isCorrect = optKey === q.correct_option;
+    p.answers[q.id] = { selected: optKey, is_correct: isCorrect };
+    renderPracticeRunner();
+    try {
+      await api("/api/mcqs/practice-answer", {
+        method: "POST",
+        body: { mcq_id: q.id, selected_option: optKey },
+      });
+    } catch (err) {
+      toast("Could not save answer: " + err.message, "error");
+    }
+  }
+
+  // ---------- View: Mock Exam Mode ----------
+
+  function stopExamTimer() {
+    if (state.exam.timerHandle) {
+      clearInterval(state.exam.timerHandle);
+      state.exam.timerHandle = null;
+    }
+  }
+
+  function startExamTimer() {
+    stopExamTimer();
+    state.exam.timerHandle = setInterval(() => {
+      state.exam.elapsedSec += 1;
+      state.exam.remainingSec = Math.max(0, state.exam.remainingSec - 1);
+      const timerEl = $("#exam-timer");
+      if (timerEl) {
+        timerEl.textContent = formatTime(state.exam.remainingSec);
+        timerEl.classList.toggle("warn", state.exam.remainingSec <= 300 && state.exam.remainingSec > 60);
+        timerEl.classList.toggle("danger", state.exam.remainingSec <= 60);
+      }
+      if (state.exam.remainingSec <= 0) {
+        stopExamTimer();
+        toast("Time is up! Submitting your mock exam…", "info");
+        submitActiveExam();
+      }
+    }, 1000);
+  }
+
+  function renderExam() {
+    if (state.exam.result) {
+      renderExamResult(state.exam.result);
+      return;
+    }
+    if (state.exam.active) {
+      renderExamRunner();
+      return;
+    }
+    const cfg = state.exam.config;
+    const root = $("#view-root");
+    root.innerHTML = `
+      <div class="card setup-card">
+        <div class="section-header">
+          <div>
+            <h2>Start Timed Mock Exam</h2>
+            <p class="muted" style="font-size:13.5px;margin-top:4px;">Balanced sampling across orthopaedic specialties. Answers and explanations are withheld until submission.</p>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="e-count">Number of Questions</label>
+            <select id="e-count">
+              ${[10, 15, 20, 30, 50, 100]
+                .map((n) => `<option value="${n}" ${cfg.question_count === n ? "selected" : ""}>${n} Questions</option>`)
+                .join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label for="e-duration">Time Limit (minutes)</label>
+            <select id="e-duration">
+              ${[10, 15, 20, 30, 45, 60, 90, 120]
+                .map((m) => `<option value="${m}" ${cfg.duration_minutes === m ? "selected" : ""}>${m} Minutes</option>`)
+                .join("")}
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="e-diff">Difficulty Filter</label>
+          <select id="e-diff">
+            <option value="">Mixed (All Difficulties)</option>
+            <option value="easy" ${cfg.difficulty === "easy" ? "selected" : ""}>Easy</option>
+            <option value="medium" ${cfg.difficulty === "medium" ? "selected" : ""}>Medium</option>
+            <option value="hard" ${cfg.difficulty === "hard" ? "selected" : ""}>Hard</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <label>Categories (leave blank for balanced exam across all 15)</label>
+            <button type="button" class="btn-link" id="e-clear-cats">Clear selection</button>
+          </div>
+          <div class="chip-grid" id="e-cat-chips">
+            ${state.categories
+              .map(
+                (c) =>
+                  `<button type="button" class="chip ${cfg.category_ids.includes(c.id) ? "selected" : ""}" data-ecat="${c.id}">${esc(c.short_code)} · ${esc(c.name)}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+          <button type="button" class="btn btn-primary btn-lg" id="btn-start-exam">Launch Mock Exam</button>
+        </div>
+      </div>
+    `;
+
+    $$("#e-cat-chips .chip").forEach((b) =>
+      b.addEventListener("click", () => {
+        const id = Number(b.dataset.ecat);
+        if (cfg.category_ids.includes(id)) cfg.category_ids = cfg.category_ids.filter((x) => x !== id);
+        else cfg.category_ids.push(id);
+        b.classList.toggle("selected");
+      })
+    );
+    $("#e-clear-cats").addEventListener("click", () => {
+      cfg.category_ids = [];
+      renderExam();
+    });
+    $("#btn-start-exam").addEventListener("click", async () => {
+      cfg.question_count = Number($("#e-count").value);
+      cfg.duration_minutes = Number($("#e-duration").value);
+      cfg.difficulty = $("#e-diff").value;
+      try {
+        const body = {
+          mode: "mock",
+          category_ids: cfg.category_ids,
+          question_count: cfg.question_count,
+          duration_minutes: cfg.duration_minutes,
+        };
+        if (cfg.difficulty) body.difficulty = cfg.difficulty;
+        const data = await api("/api/exams/start", { method: "POST", body });
+        state.exam.attemptId = data.attempt_id;
+        state.exam.title = data.title;
+        state.exam.questions = data.questions;
+        state.exam.index = 0;
+        state.exam.remainingSec = (data.duration_minutes || 30) * 60;
+        state.exam.elapsedSec = 0;
+        state.exam.active = true;
+        state.exam.result = null;
+        startExamTimer();
+        renderExamRunner();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  }
+
+  function renderExamRunner() {
+    const e = state.exam;
+    const q = e.questions[e.index];
+    const optKeys = Object.keys(q.options || {}).sort();
+    const answeredCount = e.questions.filter((x) => !!x.selected_option).length;
+
+    const root = $("#view-root");
+    root.innerHTML = `
+      <div class="runner-layout">
+        <article class="question-card">
+          <div class="q-meta-bar">
+            <div class="q-meta-left">
+              <span class="mono muted" style="font-size:13px;">Q${e.index + 1} of ${e.questions.length}</span>
+              <span class="cat-code">${esc(q.category_code)}</span>
+              <span class="badge badge-neutral">${esc(q.category_name)}</span>
+            </div>
+            <button type="button" class="btn btn-sm ${q.is_flagged ? "btn-accent" : "btn-secondary"}" id="e-flag-btn">
+              ${q.is_flagged ? "⚑ Flagged" : "⚐ Flag for Review"}
+            </button>
+          </div>
+
+          <div class="q-stem">${esc(q.question_text)}</div>
+
+          <div class="options-list">
+            ${optKeys
+              .map(
+                (key) => `
+              <button type="button" class="option-btn ${q.selected_option === key ? "selected" : ""}" data-eopt="${esc(key)}">
+                <span class="opt-letter">${esc(key)}</span>
+                <span>${esc(q.options[key])}</span>
+              </button>`
+              )
+              .join("")}
+          </div>
+
+          <div class="q-footer">
+            <button type="button" class="btn btn-secondary" id="e-prev-btn" ${e.index === 0 ? "disabled" : ""}>← Previous</button>
+            <span class="muted" style="font-size:12.5px;">${answeredCount} / ${e.questions.length} answered</span>
+            <button type="button" class="btn btn-primary" id="e-next-btn">${e.index === e.questions.length - 1 ? "Review Palette" : "Next →"}</button>
+          </div>
+        </article>
+
+        <aside class="card">
+          <div class="timer-box ${e.remainingSec <= 60 ? "danger" : e.remainingSec <= 300 ? "warn" : ""}" id="exam-timer">${formatTime(e.remainingSec)}</div>
+          <div style="font-size:12.5px;font-weight:700;color:var(--text-secondary);">Question Navigator</div>
+          <div class="palette-grid">
+            ${e.questions
+              .map((item, idx) => {
+                const cls = [
+                  "pal-btn",
+                  item.is_flagged ? "flagged" : item.selected_option ? "answered" : "",
+                  idx === e.index ? "current" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                return `<button type="button" class="${cls}" data-ejump="${idx}">${idx + 1}</button>`;
+              })
+              .join("")}
+          </div>
+          <div class="legend-row">
+            <span>Teal = Answered</span>
+            <span>Amber = Flagged</span>
+          </div>
+          <button type="button" class="btn btn-primary btn-block" id="e-submit-btn">Submit Mock Exam</button>
+        </aside>
+      </div>
+    `;
+
+    $$("[data-eopt]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const chosen = b.dataset.eopt;
+        q.selected_option = chosen;
+        renderExamRunner();
+        try {
+          await api(`/api/exams/${e.attemptId}/answer`, {
+            method: "PATCH",
+            body: { mcq_id: q.id, selected_option: chosen },
+          });
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      })
+    );
+    $("#e-flag-btn").addEventListener("click", async () => {
+      q.is_flagged = !q.is_flagged;
+      renderExamRunner();
+      try {
+        await api(`/api/exams/${e.attemptId}/answer`, {
+          method: "PATCH",
+          body: { mcq_id: q.id, is_flagged: q.is_flagged },
+        });
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    $("#e-prev-btn").addEventListener("click", () => {
+      if (e.index > 0) {
+        e.index--;
+        renderExamRunner();
+      }
+    });
+    $("#e-next-btn").addEventListener("click", () => {
+      if (e.index < e.questions.length - 1) {
+        e.index++;
+        renderExamRunner();
+      } else {
+        toast("Click Submit Mock Exam when ready to grade.", "info");
+      }
+    });
+    $$("[data-ejump]").forEach((b) =>
+      b.addEventListener("click", () => {
+        e.index = Number(b.dataset.ejump);
+        renderExamRunner();
+      })
+    );
+    $("#e-submit-btn").addEventListener("click", () => {
+      const unanswered = e.questions.length - answeredCount;
+      const msg =
+        unanswered > 0
+          ? `You have ${unanswered} unanswered question(s). Submit exam now?`
+          : "Submit your completed mock exam for grading?";
+      if (window.confirm(msg)) submitActiveExam();
+    });
+  }
+
+  async function submitActiveExam() {
+    stopExamTimer();
+    try {
+      const result = await api(`/api/exams/${state.exam.attemptId}/submit`, {
+        method: "POST",
+        body: { time_spent_seconds: state.exam.elapsedSec },
+      });
+      state.exam.active = false;
+      state.exam.result = result;
+      renderExamResult(result);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function renderExamResult(res) {
+    const root = $("#view-root");
+    root.innerHTML = `
+      <div class="card" style="margin-bottom:20px;">
+        <div class="score-hero">
+          <div class="score-ring ${res.passed ? "pass" : "fail"}">
+            <strong>${res.score_percent}%</strong>
+            <span>${res.passed ? "PASS" : "REVIEW"}</span>
+          </div>
+          <div style="flex:1;">
+            <h2>${esc(res.title)}</h2>
+            <p class="muted" style="margin-top:6px;">
+              ${res.correct_count} correct out of ${res.total_questions} questions · Answered: ${res.answered_count} · Time spent: ${formatTime(res.time_spent_seconds)}
+            </p>
+            <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" id="er-new-btn">Take Another Mock</button>
+              <button type="button" class="btn btn-secondary" id="er-stats-btn">View All History</button>
+            </div>
+          </div>
+        </div>
+
+        <h3 style="margin-bottom:10px;">Category Performance Breakdown</h3>
+        ${(res.category_breakdown || [])
+          .map((cb) => {
+            const cls = cb.accuracy_percent >= 70 ? "good" : cb.accuracy_percent >= 50 ? "mid" : "low";
+            return `
+              <div class="bar-row">
+                <div><strong>${esc(cb.short_code)}</strong> · ${esc(cb.category_name)}</div>
+                <div class="bar-track"><div class="bar-fill ${cls}" style="width:${cb.accuracy_percent}%;"></div></div>
+                <div class="mono" style="text-align:right;">${cb.correct}/${cb.total}</div>
+              </div>`;
+          })
+          .join("")}
+      </div>
+
+      <div class="section-header"><h3>Full Answer Review</h3></div>
+      <div class="mcq-list">
+        ${(res.review || [])
+          .map(
+            (item, i) => `
+          <div class="mcq-item-card">
+            <div class="mcq-item-top">
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <span class="mono muted">Q${i + 1}</span>
+                <span class="cat-code">${esc(item.category_code)}</span>
+                <span class="badge ${item.is_correct ? "badge-easy" : "badge-hard"}">${item.is_correct ? "Correct" : item.selected_option ? "Incorrect" : "Skipped"}</span>
+              </div>
+              <span class="muted" style="font-size:12.5px;">Your answer: <strong>${esc(item.selected_option || "—")}</strong> · Correct: <strong>${esc(item.correct_option)}</strong></span>
+            </div>
+            <div class="mcq-item-stem">${esc(item.question_text)}</div>
+            <div class="mcq-mini-opts">
+              ${Object.keys(item.options || {})
+                .sort()
+                .map(
+                  (k) =>
+                    `<div class="${k === item.correct_option ? "is-ans" : ""}"><strong>${esc(k)}.</strong> ${esc(item.options[k])}</div>`
+                )
+                .join("")}
+            </div>
+            ${
+              item.explanation
+                ? `<div class="explanation-box" style="margin-top:12px;"><strong>Explanation</strong>${esc(item.explanation)}${item.reference ? `<div class="explanation-ref">${esc(item.reference)}</div>` : ""}</div>`
+                : ""
+            }
+          </div>`
+          )
+          .join("")}
+      </div>
+    `;
+    $("#er-new-btn").addEventListener("click", () => {
+      state.exam.result = null;
+      state.exam.active = false;
+      renderExam();
+    });
+    $("#er-stats-btn").addEventListener("click", () => navigate("/analytics"));
+  }
+
+  // ---------- View: MCQ Bank ----------
+
+  async function renderBank() {
+    const root = $("#view-root");
+    const b = state.bank;
+    root.innerHTML = `
+      <div class="card" style="margin-bottom:16px;">
+        <div class="section-header">
+          <h3>Orthopaedic MCQ Bank</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${
+              isEditorOrAdmin()
+                ? `<a class="btn btn-secondary btn-sm" href="/api/mcqs/export/csv${b.category_id ? `?category_id=${b.category_id}` : ""}" target="_blank">Export CSV</a>
+                   <button type="button" class="btn btn-primary btn-sm" id="btn-new-mcq">+ New MCQ</button>`
+                : ""
+            }
+          </div>
+        </div>
+        <div class="filter-bar">
+          <input type="search" class="input" id="bank-search" placeholder="Search question stem, explanation, reference…" value="${esc(b.search)}" />
+          <select class="input" id="bank-cat">
+            <option value="">All 15 Categories</option>
+            ${state.categories
+              .map((c) => `<option value="${c.id}" ${String(b.category_id) === String(c.id) ? "selected" : ""}>${esc(c.short_code)} · ${esc(c.name)}</option>`)
+              .join("")}
+          </select>
+          <select class="input" id="bank-diff">
+            <option value="">All Difficulties</option>
+            <option value="easy" ${b.difficulty === "easy" ? "selected" : ""}>Easy</option>
+            <option value="medium" ${b.difficulty === "medium" ? "selected" : ""}>Medium</option>
+            <option value="hard" ${b.difficulty === "hard" ? "selected" : ""}>Hard</option>
+          </select>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--text-secondary);cursor:pointer;">
+            <input type="checkbox" id="bank-bm" ${b.bookmarked_only ? "checked" : ""} /> Saved
+          </label>
+          <button type="button" class="btn btn-secondary btn-sm" id="bank-apply">Filter</button>
+        </div>
+      </div>
+      <div id="bank-results"><div class="empty-state">Loading MCQs…</div></div>
+    `;
+
+    const applyFilter = () => {
+      b.search = $("#bank-search").value.trim();
+      b.category_id = $("#bank-cat").value;
+      b.difficulty = $("#bank-diff").value;
+      b.bookmarked_only = $("#bank-bm").checked;
+      b.page = 1;
+      loadBankResults();
+    };
+
+    $("#bank-apply").addEventListener("click", applyFilter);
+    $("#bank-search").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") applyFilter();
+    });
+    $("#bank-cat").addEventListener("change", applyFilter);
+    $("#bank-diff").addEventListener("change", applyFilter);
+    $("#bank-bm").addEventListener("change", applyFilter);
+    $("#btn-new-mcq")?.addEventListener("click", () => openMcqModal(null));
+
+    loadBankResults();
+  }
+
+  async function loadBankResults() {
+    const b = state.bank;
+    const params = new URLSearchParams({ page: String(b.page), page_size: "15" });
+    if (b.category_id) params.set("category_id", b.category_id);
+    if (b.difficulty) params.set("difficulty", b.difficulty);
+    if (b.search) params.set("search", b.search);
+    if (b.bookmarked_only) params.set("bookmarked_only", "true");
+
+    const wrap = $("#bank-results");
+    try {
+      const data = await api(`/api/mcqs?${params.toString()}`);
+      if (!data.items.length) {
+        wrap.innerHTML = `<div class="card empty-state"><h3>No MCQs found</h3><p>Try adjusting your filters or adding new questions.</p></div>`;
+        return;
+      }
+
+      wrap.innerHTML = `
+        <div class="muted" style="font-size:13px;margin-bottom:10px;">Showing ${data.items.length} of ${data.total} MCQs</div>
+        <div class="mcq-list">
+          ${data.items
+            .map(
+              (m) => `
+            <div class="mcq-item-card">
+              <div class="mcq-item-top">
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                  <span class="cat-code">${esc(m.category_code)}</span>
+                  <span class="badge badge-${esc(m.difficulty)}">${esc(m.difficulty)}</span>
+                  ${m.status === "draft" ? `<span class="badge badge-neutral">Draft</span>` : ""}
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn btn-sm ${m.is_bookmarked ? "btn-accent" : "btn-secondary"}" data-bm="${m.id}">${m.is_bookmarked ? "★" : "☆"}</button>
+                  ${
+                    isEditorOrAdmin()
+                      ? `<button type="button" class="btn btn-sm btn-secondary" data-edit="${m.id}">Edit</button>
+                         <button type="button" class="btn btn-sm btn-danger" data-del="${m.id}">Delete</button>`
+                      : ""
+                  }
+                </div>
+              </div>
+              <div class="mcq-item-stem">${esc(m.question_text)}</div>
+              <div class="mcq-mini-opts">
+                ${Object.keys(m.options || {})
+                  .sort()
+                  .map(
+                    (k) => `<div class="${k === m.correct_option ? "is-ans" : ""}"><strong>${esc(k)}.</strong> ${esc(m.options[k])}</div>`
+                  )
+                  .join("")}
+              </div>
+              ${
+                m.explanation
+                  ? `<div style="margin-top:10px;font-size:13px;color:var(--text-secondary);"><strong>Explanation:</strong> ${esc(m.explanation)}</div>`
+                  : ""
+              }
+            </div>`
+            )
+            .join("")}
+        </div>
+        ${
+          data.pages > 1
+            ? `<div class="pagination">
+                 <button type="button" class="btn btn-secondary btn-sm" id="pg-prev" ${b.page <= 1 ? "disabled" : ""}>← Prev</button>
+                 <span class="mono muted" style="font-size:13px;">Page ${data.page} / ${data.pages}</span>
+                 <button type="button" class="btn btn-secondary btn-sm" id="pg-next" ${b.page >= data.pages ? "disabled" : ""}>Next →</button>
+               </div>`
+            : ""
+        }
+      `;
+
+      $$("[data-bm]", wrap).forEach((btn) =>
+        btn.addEventListener("click", async () => {
+          const res = await api(`/api/mcqs/${btn.dataset.bm}/bookmark`, { method: "POST" });
+          btn.textContent = res.bookmarked ? "★" : "☆";
+          btn.classList.toggle("btn-accent", res.bookmarked);
+          btn.classList.toggle("btn-secondary", !res.bookmarked);
+        })
+      );
+      $$("[data-edit]", wrap).forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const found = data.items.find((x) => x.id === btn.dataset.edit);
+          if (found) openMcqModal(found);
+        })
+      );
+      $$("[data-del]", wrap).forEach((btn) =>
+        btn.addEventListener("click", async () => {
+          if (!window.confirm("Delete this MCQ permanently from PostgreSQL?")) return;
+          try {
+            await api(`/api/mcqs/${btn.dataset.del}`, { method: "DELETE" });
+            toast("MCQ deleted.", "success");
+            loadBankResults();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        })
+      );
+      $("#pg-prev")?.addEventListener("click", () => {
+        b.page--;
+        loadBankResults();
+      });
+      $("#pg-next")?.addEventListener("click", () => {
+        b.page++;
+        loadBankResults();
+      });
+    } catch (err) {
+      wrap.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  }
+
+  function openMcqModal(mcq) {
+    const isEdit = !!mcq;
+    const opts = (mcq && mcq.options) || { A: "", B: "", C: "", D: "", E: "" };
+    openModal(
+      isEdit ? "Edit Orthopaedic MCQ" : "Create New Orthopaedic MCQ",
+      `
+      <form id="mcq-modal-form">
+        <div class="field">
+          <label for="m-cat">Orthopaedic Category</label>
+          <select id="m-cat" required>
+            ${state.categories
+              .map((c) => `<option value="${c.id}" ${mcq && mcq.category_id === c.id ? "selected" : ""}>${esc(c.short_code)} · ${esc(c.name)}</option>`)
+              .join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label for="m-stem">Question Stem</label>
+          <textarea id="m-stem" required minlength="8" placeholder="Enter clinical vignette / question stem…">${esc(mcq ? mcq.question_text : "")}</textarea>
+        </div>
+        <div class="form-grid-2">
+          ${["A", "B", "C", "D", "E"]
+            .map(
+              (k) => `
+            <div class="field">
+              <label for="m-opt-${k}">Option ${k}${k === "E" ? " (Optional)" : ""}</label>
+              <input type="text" id="m-opt-${k}" value="${esc(opts[k] || "")}" ${k === "A" || k === "B" ? "required" : ""} />
+            </div>`
+            )
+            .join("")}
+          <div class="field">
+            <label for="m-correct">Correct Option</label>
+            <select id="m-correct" required>
+              ${["A", "B", "C", "D", "E"]
+                .map((k) => `<option value="${k}" ${mcq && mcq.correct_option === k ? "selected" : ""}>${k}</option>`)
+                .join("")}
+            </select>
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="m-diff">Difficulty</label>
+            <select id="m-diff">
+              <option value="easy" ${mcq && mcq.difficulty === "easy" ? "selected" : ""}>Easy</option>
+              <option value="medium" ${!mcq || mcq.difficulty === "medium" ? "selected" : ""}>Medium</option>
+              <option value="hard" ${mcq && mcq.difficulty === "hard" ? "selected" : ""}>Hard</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="m-status">Status</label>
+            <select id="m-status">
+              <option value="published" ${!mcq || mcq.status === "published" ? "selected" : ""}>Published</option>
+              <option value="draft" ${mcq && mcq.status === "draft" ? "selected" : ""}>Draft</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="m-exp">Explanation</label>
+          <textarea id="m-exp" placeholder="Clinical rationale and key teaching point…">${esc(mcq ? mcq.explanation : "")}</textarea>
+        </div>
+        <div class="field">
+          <label for="m-ref">Reference (Optional)</label>
+          <input type="text" id="m-ref" value="${esc(mcq ? mcq.reference || "" : "")}" placeholder="e.g. Miller's Review of Orthopaedics" />
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px;">
+          <button type="button" class="btn btn-secondary" id="m-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? "Save Changes" : "Create MCQ"}</button>
+        </div>
+      </form>`
+    );
+
+    $("#m-cancel").addEventListener("click", closeModal);
+    $("#mcq-modal-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const options = {};
+      ["A", "B", "C", "D", "E"].forEach((k) => {
+        const v = $(`#m-opt-${k}`).value.trim();
+        if (v) options[k] = v;
+      });
+      const payload = {
+        category_id: Number($("#m-cat").value),
+        question_text: $("#m-stem").value.trim(),
+        options,
+        correct_option: $("#m-correct").value,
+        difficulty: $("#m-diff").value,
+        status: $("#m-status").value,
+        explanation: $("#m-exp").value.trim(),
+        reference: $("#m-ref").value.trim() || null,
+      };
+      try {
+        if (isEdit) {
+          await api(`/api/mcqs/${mcq.id}`, { method: "PUT", body: payload });
+          toast("MCQ updated.", "success");
+        } else {
+          await api("/api/mcqs", { method: "POST", body: payload });
+          toast("MCQ created.", "success");
+        }
+        closeModal();
+        loadBankResults();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  }
+
+  // ---------- View: PDF / OCR Importer ----------
+
+  async function renderUpload() {
+    const root = $("#view-root");
+    root.innerHTML = `
+      <div class="card" style="margin-bottom:20px;">
+        <div class="section-header">
+          <div>
+            <h2>Hybrid PDF &amp; OCR MCQ Extractor</h2>
+            <p class="muted" style="font-size:13.5px;margin-top:4px;">Extracts text with <strong>pypdf</strong> first and automatically switches to <strong>Tesseract OCR</strong> (+ poppler-utils) for scanned pages.</p>
+          </div>
+          <span class="badge badge-teal" id="ocr-cap-badge">Checking OCR…</span>
+        </div>
+
+        <div class="dropzone" id="pdf-dropzone">
+          <svg viewBox="0 0 24 24" class="dropzone-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 16V4m0 0-4 4m4-4 4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+          </svg>
+          <h3>Drop your Orthopaedic MCQ PDF here</h3>
+          <p class="muted" style="font-size:13.5px;">or click to browse (.pdf, digital or scanned exam papers)</p>
+          <input type="file" id="pdf-file-input" accept="application/pdf,.pdf" hidden />
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;flex-wrap:wrap;">
+          <label style="display:inline-flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;color:var(--text-secondary);cursor:pointer;">
+            <input type="checkbox" id="force-ocr-check" /> Force Tesseract OCR on all pages (best for scanned PDFs)
+          </label>
+          <span class="muted" id="pdf-status-text" style="font-size:13px;"></span>
+        </div>
+      </div>
+
+      <div id="pdf-staging-area"></div>
+
+      <div class="card">
+        <h3 style="margin-bottom:12px;">Recent PDF Upload History</h3>
+        <div id="pdf-history-wrap" class="table-wrap"><p class="muted">Loading history…</p></div>
+      </div>
+    `;
+
+    api("/api/pdf/capabilities")
+      .then((cap) => {
+        const badge = $("#ocr-cap-badge");
+        if (badge) {
+          badge.textContent = cap.ocr_available
+            ? "pypdf + Tesseract OCR Ready"
+            : "pypdf Ready (Install tesseract-ocr for scanned PDFs)";
+          badge.className = `badge ${cap.ocr_available ? "badge-easy" : "badge-medium"}`;
+        }
+      })
+      .catch(() => {});
+
+    const dz = $("#pdf-dropzone");
+    const input = $("#pdf-file-input");
+    dz.addEventListener("click", () => input.click());
+    dz.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dz.classList.add("dragover");
+    });
+    dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dz.classList.remove("dragover");
+      const file = e.dataTransfer?.files?.[0];
+      if (file) uploadPdfForExtraction(file);
+    });
+    input.addEventListener("change", () => {
+      if (input.files?.[0]) uploadPdfForExtraction(input.files[0]);
+      input.value = "";
+    });
+
+    if (state.pdfStaging) renderPdfStaging();
+    loadPdfHistory();
+  }
+
+  async function uploadPdfForExtraction(file) {
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      toast("Please choose a valid .pdf file.", "error");
+      return;
+    }
+    const statusEl = $("#pdf-status-text");
+    statusEl.textContent = `Extracting "${file.name}"… please wait.`;
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("force_ocr", $("#force-ocr-check").checked ? "true" : "false");
+
+    try {
+      const data = await api("/api/pdf/extract", { method: "POST", body: fd });
+      state.pdfStaging = data;
+      statusEl.textContent = `Done: ${data.detected_mcq_count} MCQ(s) detected via ${data.extraction_method}.`;
+      toast(`Extracted ${data.detected_mcq_count} MCQ(s) from ${data.filename}!`, "success");
+      renderPdfStaging();
+      loadPdfHistory();
+    } catch (err) {
+      statusEl.textContent = "";
+      toast(err.message, "error");
+    }
+  }
+
+  function renderPdfStaging() {
+    const area = $("#pdf-staging-area");
+    const st = state.pdfStaging;
+    if (!area || !st) return;
+
+    area.innerHTML = `
+      <div class="card" style="margin-bottom:20px;">
+        <div class="section-header">
+          <div>
+            <h3>Extraction Review: ${esc(st.filename)}</h3>
+            <p class="muted" style="font-size:13px;margin-top:3px;">
+              Method: <strong>${esc(st.extraction_method)}</strong> · Pages: ${st.total_pages} (pypdf: ${st.pypdf_pages}, OCR: ${st.ocr_pages}) · Detected MCQs: ${st.detected_mcq_count}
+            </p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-raw">View Raw Text</button>
+            ${
+              st.parsed_mcqs.length
+                ? `<button type="button" class="btn btn-accent btn-sm" id="btn-import-selected">Import Selected to Bank</button>`
+                : ""
+            }
+          </div>
+        </div>
+        ${(st.warnings || []).map((w) => `<div class="alert alert-warning">${esc(w)}</div>`).join("")}
+        <pre id="raw-text-preview" class="hidden" style="background:var(--bg-subtle);padding:14px;border-radius:8px;max-height:260px;overflow:auto;font-family:var(--font-mono);font-size:12px;white-space:pre-wrap;margin-bottom:14px;">${esc(st.raw_text_preview || "No text extracted.")}</pre>
+        ${
+          st.parsed_mcqs.length
+            ? st.parsed_mcqs
+                .map(
+                  (m, idx) => `
+              <div class="staging-card" data-sidx="${idx}">
+                <div class="staging-head">
+                  <label style="display:inline-flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;">
+                    <input type="checkbox" class="st-keep" checked /> Question #${m.question_number || idx + 1}
+                    ${m.answer_detected ? `<span class="badge badge-easy">Key: ${esc(m.correct_option)}</span>` : `<span class="badge badge-medium">Verify Key</span>`}
+                  </label>
+                  <select class="input st-cat" style="max-width:260px;padding:6px 10px;">
+                    ${state.categories
+                      .map((c) => `<option value="${c.id}" ${c.id === m.suggested_category_id ? "selected" : ""}>${esc(c.short_code)} · ${esc(c.name)}</option>`)
+                      .join("")}
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Stem</label>
+                  <textarea class="st-stem">${esc(m.question_text)}</textarea>
+                </div>
+                <div class="form-grid-2">
+                  ${Object.keys(m.options || {})
+                    .sort()
+                    .map(
+                      (k) => `
+                    <div class="field">
+                      <label>Option ${esc(k)}</label>
+                      <input type="text" class="st-opt" data-k="${esc(k)}" value="${esc(m.options[k])}" />
+                    </div>`
+                    )
+                    .join("")}
+                  <div class="field">
+                    <label>Correct Option</label>
+                    <select class="st-correct">
+                      ${Object.keys(m.options || {})
+                        .sort()
+                        .map((k) => `<option value="${esc(k)}" ${k === m.correct_option ? "selected" : ""}>${esc(k)}</option>`)
+                        .join("")}
+                    </select>
+                  </div>
+                </div>
+                <div class="field">
+                  <label>Explanation (Optional)</label>
+                  <textarea class="st-exp" style="min-height:56px;">${esc(m.explanation || "")}</textarea>
+                </div>
+              </div>`
+                )
+                .join("")
+            : `<div class="empty-state"><p>No structured MCQs were automatically parsed. Inspect the raw text above or add questions manually in the MCQ Bank.</p></div>`
+        }
+      </div>
+    `;
+
+    $("#btn-toggle-raw").addEventListener("click", () => {
+      $("#raw-text-preview").classList.toggle("hidden");
+    });
+
+    $("#btn-import-selected")?.addEventListener("click", async () => {
+      const items = [];
+      $$(".staging-card", area).forEach((card) => {
+        if (!$(".st-keep", card).checked) return;
+        const options = {};
+        $$(".st-opt", card).forEach((inp) => {
+          const val = inp.value.trim();
+          if (val) options[inp.dataset.k] = val;
+        });
+        items.push({
+          category_id: Number($(".st-cat", card).value),
+          question_text: $(".st-stem", card).value.trim(),
+          options,
+          correct_option: $(".st-correct", card).value,
+          explanation: $(".st-exp", card).value.trim(),
+          difficulty: "medium",
+          status: "published",
+        });
+      });
+      if (!items.length) {
+        toast("Select at least one MCQ to import.", "error");
+        return;
+      }
+      try {
+        const res = await api("/api/pdf/import", {
+          method: "POST",
+          body: { upload_id: st.upload_id, items },
+        });
+        toast(`Imported ${res.imported_count} MCQs into PostgreSQL!`, "success");
+        state.pdfStaging = null;
+        area.innerHTML = "";
+        loadPdfHistory();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  }
+
+  async function loadPdfHistory() {
+    const wrap = $("#pdf-history-wrap");
+    if (!wrap) return;
+    try {
+      const rows = await api("/api/pdf/uploads");
+      if (!rows.length) {
+        wrap.innerHTML = `<p class="muted">No PDFs uploaded yet.</p>`;
+        return;
+      }
+      wrap.innerHTML = `
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Filename</th>
+              <th>Method</th>
+              <th>Pages</th>
+              <th>Detected / Imported</th>
+              <th>Status</th>
+              <th>Uploaded</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows
+              .map(
+                (r) => `
+              <tr>
+                <td><strong>${esc(r.filename)}</strong></td>
+                <td>${esc(r.extraction_method)}</td>
+                <td class="mono">${r.total_pages} <span class="muted">(OCR: ${r.ocr_pages})</span></td>
+                <td class="mono">${r.detected_mcq_count} / ${r.imported_mcq_count}</td>
+                <td><span class="badge ${r.status === "completed" ? "badge-easy" : r.status === "failed" ? "badge-hard" : "badge-info"}">${esc(r.status)}</span></td>
+                <td class="muted">${formatDate(r.created_at)}</td>
+              </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      `;
+    } catch (err) {
+      wrap.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  }
+
+  // ---------- View: Analytics & History ----------
+
+  async function renderAnalytics() {
+    const root = $("#view-root");
+    root.innerHTML = `<div class="empty-state">Loading analytics…</div>`;
+    try {
+      const [overview, history] = await Promise.all([
+        api("/api/analytics/overview"),
+        api("/api/exams/history"),
+      ]);
+
+      root.innerHTML = `
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Total Practiced</div>
+            <div class="kpi-value">${overview.practiced_count}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Overall Accuracy</div>
+            <div class="kpi-value">${overview.accuracy_percent}%</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Completed Mock Exams</div>
+            <div class="kpi-value">${overview.mock_exams_taken}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Average Exam Score</div>
+            <div class="kpi-value">${overview.avg_exam_score}%</div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:20px;">
+          <h3 style="margin-bottom:12px;">Accuracy by Orthopaedic Category (All 15)</h3>
+          ${(overview.category_performance || [])
+            .map((c) => {
+              const cls = c.attempted === 0 ? "" : c.accuracy_percent >= 70 ? "good" : c.accuracy_percent >= 50 ? "mid" : "low";
+              return `
+                <div class="bar-row">
+                  <div><strong>${esc(c.short_code)}</strong> · ${esc(c.name)}</div>
+                  <div class="bar-track"><div class="bar-fill ${cls}" style="width:${c.accuracy_percent}%;"></div></div>
+                  <div class="mono" style="text-align:right;">${c.attempted ? `${c.accuracy_percent}%` : "—"}</div>
+                </div>`;
+            })
+            .join("")}
+        </div>
+
+        <div class="card">
+          <h3 style="margin-bottom:12px;">Mock Exam Attempt History</h3>
+          ${
+            history.length
+              ? `
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Exam</th><th>Status</th><th>Score</th><th>Time Spent</th><th>Date</th><th></th></tr>
+                </thead>
+                <tbody>
+                  ${history
+                    .map(
+                      (h) => `
+                    <tr>
+                      <td><strong>${esc(h.title)}</strong></td>
+                      <td><span class="badge ${h.status === "completed" ? "badge-easy" : "badge-info"}">${esc(h.status)}</span></td>
+                      <td class="mono">${h.correct_count}/${h.total_questions} (${h.score_percent}%)</td>
+                      <td class="mono">${formatTime(h.time_spent_seconds)}</td>
+                      <td class="muted">${formatDate(h.started_at)}</td>
+                      <td>${h.status === "completed" ? `<button type="button" class="btn btn-sm btn-secondary" data-view-exam="${h.id}">Review</button>` : ""}</td>
+                    </tr>`
+                    )
+                    .join("")}
+                </tbody>
+              </table>
+            </div>`
+              : `<p class="muted">You haven't taken a mock exam yet. Launch one from the Mock Exam tab!</p>`
+          }
+        </div>
+      `;
+
+      $$("[data-view-exam]").forEach((btn) =>
+        btn.addEventListener("click", async () => {
+          try {
+            const res = await api(`/api/exams/${btn.dataset.viewExam}`);
+            state.exam.result = res;
+            state.exam.active = false;
+            navigate("/exam");
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        })
+      );
+    } catch (err) {
+      root.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  }
+
+  // ---------- View: Admin & RBAC ----------
+
+  async function renderAdmin() {
+    const root = $("#view-root");
+    root.innerHTML = `<div class="empty-state">Loading user directory &amp; audit logs…</div>`;
+    try {
+      const [users, logs] = await Promise.all([api("/api/admin/users"), api("/api/admin/audit-logs")]);
+      root.innerHTML = `
+        <div class="card" style="margin-bottom:20px;">
+          <div class="section-header">
+            <div>
+              <h3>User Accounts &amp; RBAC Roles</h3>
+              <p class="muted" style="font-size:13px;">Super Admin can promote Readers to Authorized Editors, create accounts, or deactivate access.</p>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-add-user">+ Add User</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Last Login</th><th></th></tr>
+              </thead>
+              <tbody>
+                ${users
+                  .map(
+                    (u) => `
+                  <tr>
+                    <td><strong>${esc(u.full_name)}</strong>${u.institution ? `<div class="muted" style="font-size:12px;">${esc(u.institution)}</div>` : ""}</td>
+                    <td>${esc(u.email)}</td>
+                    <td>
+                      <select class="input" data-user-role="${u.id}" style="padding:5px 8px;min-width:150px;">
+                        <option value="reader" ${u.role === "reader" ? "selected" : ""}>Reader</option>
+                        <option value="authorized_editor" ${u.role === "authorized_editor" ? "selected" : ""}>Authorized Editor</option>
+                        <option value="super_admin" ${u.role === "super_admin" ? "selected" : ""}>Super Admin</option>
+                      </select>
+                    </td>
+                    <td>
+                      <button type="button" class="btn btn-sm ${u.is_active ? "btn-secondary" : "btn-danger"}" data-user-toggle="${u.id}" data-active="${u.is_active}">
+                        ${u.is_active ? "Active" : "Disabled"}
+                      </button>
+                    </td>
+                    <td class="muted">${formatDate(u.last_login_at)}</td>
+                    <td>
+                      ${u.id !== state.user.id ? `<button type="button" class="btn btn-sm btn-danger" data-user-del="${u.id}">Delete</button>` : `<span class="muted" style="font-size:12px;">You</span>`}
+                    </td>
+                  </tr>`
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-bottom:12px;">Recent Audit Activity</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Action</th><th>Actor</th><th>Target</th><th>When</th></tr></thead>
+              <tbody>
+                ${logs
+                  .map(
+                    (l) => `
+                  <tr>
+                    <td><span class="badge badge-info">${esc(l.action)}</span></td>
+                    <td>${esc(l.actor_email || "system")}</td>
+                    <td class="mono muted">${esc(l.target_type || "")} ${esc((l.target_id || "").slice(0, 8))}</td>
+                    <td class="muted">${formatDate(l.created_at)}</td>
+                  </tr>`
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      $("#btn-add-user").addEventListener("click", openCreateUserModal);
+
+      $$("[data-user-role]").forEach((sel) =>
+        sel.addEventListener("change", async () => {
+          try {
+            await api(`/api/admin/users/${sel.dataset.userRole}`, {
+              method: "PATCH",
+              body: { role: sel.value },
+            });
+            toast("User role updated.", "success");
+          } catch (err) {
+            toast(err.message, "error");
+            renderAdmin();
+          }
+        })
+      );
+      $$("[data-user-toggle]").forEach((btn) =>
+        btn.addEventListener("click", async () => {
+          const isActive = btn.dataset.active === "true";
+          try {
+            await api(`/api/admin/users/${btn.dataset.userToggle}`, {
+              method: "PATCH",
+              body: { is_active: !isActive },
+            });
+            toast(!isActive ? "Account activated." : "Account disabled.", "success");
+            renderAdmin();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        })
+      );
+      $$("[data-user-del]").forEach((btn) =>
+        btn.addEventListener("click", async () => {
+          if (!window.confirm("Permanently delete this user account?")) return;
+          try {
+            await api(`/api/admin/users/${btn.dataset.userDel}`, { method: "DELETE" });
+            toast("User deleted.", "success");
+            renderAdmin();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        })
+      );
+    } catch (err) {
+      root.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  }
+
+  function openCreateUserModal() {
+    openModal(
+      "Create User Account",
+      `
+      <form id="admin-user-form">
+        <div class="field"><label>Full Name</label><input type="text" id="au-name" required minlength="2" /></div>
+        <div class="field"><label>Email</label><input type="email" id="au-email" required /></div>
+        <div class="field"><label>Temporary Password</label><input type="password" id="au-pass" required minlength="8" /></div>
+        <div class="field">
+          <label>Role</label>
+          <select id="au-role">
+            <option value="reader">Reader</option>
+            <option value="authorized_editor">Authorized Editor</option>
+            <option value="super_admin">Super Admin</option>
+          </select>
+        </div>
+        <div class="field"><label>Institution (Optional)</label><input type="text" id="au-inst" /></div>
+        <div style="display:flex;justify-content:flex-end;gap:10px;">
+          <button type="button" class="btn btn-secondary" id="au-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create User</button>
+        </div>
+      </form>`
+    );
+    $("#au-cancel").addEventListener("click", closeModal);
+    $("#admin-user-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await api("/api/admin/users", {
+          method: "POST",
+          body: {
+            full_name: $("#au-name").value.trim(),
+            email: $("#au-email").value.trim(),
+            password: $("#au-pass").value,
+            role: $("#au-role").value,
+            institution: $("#au-inst").value.trim() || null,
+          },
+        });
+        closeModal();
+        toast("User created.", "success");
+        renderAdmin();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  }
+
+  // ---------- Event Wiring & Init ----------
+
+  function bindStaticEvents() {
+    $$(".auth-tab").forEach((b) => b.addEventListener("click", () => switchAuthTab(b.dataset.authTab)));
+
+    $("#form-login").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api("/api/auth/login", {
+          method: "POST",
+          body: { email: $("#login-email").value.trim(), password: $("#login-password").value },
+        });
+        state.user = res.user;
+        toast(`Welcome, ${state.user.full_name}!`, "success");
+        enterApp("/");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+
+    $("#form-register").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api("/api/auth/register", {
+          method: "POST",
+          body: {
+            full_name: $("#reg-name").value.trim(),
+            email: $("#reg-email").value.trim(),
+            institution: $("#reg-institution").value.trim() || null,
+            password: $("#reg-password").value,
+          },
+        });
+        state.user = res.user;
+        toast("Reader account created!", "success");
+        enterApp("/");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+
+    $("#form-setup").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api("/api/auth/setup-admin", {
+          method: "POST",
+          body: {
+            full_name: $("#setup-name").value.trim(),
+            email: $("#setup-email").value.trim(),
+            password: $("#setup-password").value,
+          },
+        });
+        state.user = res.user;
+        toast("Super Admin initialized!", "success");
+        enterApp("/");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+
+    $$(".nav-item[data-route], .bnav-item[data-route]").forEach((btn) =>
+      btn.addEventListener("click", () => navigate(btn.dataset.route))
+    );
+
+    $("#btn-logout").addEventListener("click", handleLogout);
+    $("#btn-logout-mobile").addEventListener("click", handleLogout);
+    $("#btn-theme-toggle").addEventListener("click", toggleTheme);
+
+    $("#modal-close").addEventListener("click", closeModal);
+    $("#modal-backdrop").addEventListener("click", (e) => {
+      if (e.target.id === "modal-backdrop") closeModal();
+    });
+
+    window.addEventListener("popstate", () => {
+      if (state.user) navigate(window.location.pathname, false);
+    });
+
+    // Keyboard shortcuts in Practice Mode
+    window.addEventListener("keydown", (e) => {
+      if (!state.user || state.route !== "/practice" || !state.practice.active) return;
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      const k = e.key.toUpperCase();
+      if (["A", "B", "C", "D", "E"].includes(k)) {
+        const q = state.practice.questions[state.practice.index];
+        if (q && q.options && q.options[k]) choosePracticeOption(k);
+      } else if (e.key === "ArrowRight") {
+        state.practice.index++;
+        renderPracticeRunner();
+      } else if (e.key === "ArrowLeft" && state.practice.index > 0) {
+        state.practice.index--;
+        renderPracticeRunner();
+      }
+    });
+  }
+
+  async function boot() {
+    initTheme();
+    initPWA();
+    bindStaticEvents();
+
+    const dbOk = await checkHealth();
+    const path = window.location.pathname;
+    if (!dbOk) {
+      showAuthScreen("login");
+      return;
+    }
+    try {
+      const session = await api("/api/auth/session");
+      if (session.authenticated && session.user) {
+        state.user = session.user;
+        await enterApp(path === "/login" ? "/" : path);
+      } else {
+        showAuthScreen("login");
+        await checkSetupStatus();
+      }
+    } catch {
+      showAuthScreen("login");
+      await checkSetupStatus();
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", boot);
+})();
