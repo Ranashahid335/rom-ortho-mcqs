@@ -109,7 +109,13 @@ def create_app() -> FastAPI:
             headers={"Cache-Control": "public, max-age=3600"},
         )
 
-    @application.get("/sw.js", include_in_schema=False)
+        @application.get("/.well-known/assetlinks.json", include_in_schema=False)
+    def assetlinks_json() -> FileResponse:
+        return FileResponse(
+            STATIC_DIR / ".well-known" / "assetlinks.json",
+            media_type="application/json",
+        )
+
     def service_worker() -> FileResponse:
         return FileResponse(
             STATIC_DIR / "sw.js",
