@@ -248,26 +248,8 @@ def list_mcqs(
             )
     if search and search.strip():
         if db.bind and db.bind.dialect.name == "postgresql":
-            searchable = func.concat_ws(
-                " ",
-                MCQ.question_text,
-                MCQ.explanation,
-                func.coalesce(MCQ.reference, ""),
-                func.coalesce(MCQ.reference_book, ""),
-                func.coalesce(MCQ.book_edition, ""),
-                func.coalesce(MCQ.chapter_page, ""),
-                func.coalesce(MCQ.subtopic, ""),
-                func.coalesce(MCQ.exam_source, ""),
-                func.coalesce(MCQ.options.cast(Text), ""),
-                func.coalesce(MCQ.tags.cast(Text), ""),
-                func.coalesce(MCQ.option_a_explanation, ""),
-                func.coalesce(MCQ.option_b_explanation, ""),
-                func.coalesce(MCQ.option_c_explanation, ""),
-                func.coalesce(MCQ.option_d_explanation, ""),
-                func.coalesce(MCQ.option_e_explanation, ""),
-            )
             stmt = stmt.where(
-                func.to_tsvector(literal_column("'english'::regconfig"), searchable).op("@@")(
+                literal_column("mcqs.search_vector").op("@@")(
                     func.websearch_to_tsquery("english", search.strip())
                 )
             )

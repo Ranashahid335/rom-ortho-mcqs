@@ -60,29 +60,31 @@ CREATE INDEX IF NOT EXISTS ix_mcqs_exam_source_year ON mcqs(exam_source, exam_ye
 CREATE INDEX IF NOT EXISTS ix_mcqs_metadata_status_date
     ON mcqs(publication_status, difficulty, created_at DESC);
 
-CREATE INDEX IF NOT EXISTS ix_mcqs_search_gin ON mcqs USING GIN (
-    to_tsvector(
-        'english'::regconfig,
-        concat_ws(
-            ' ',
-            question_text,
-            explanation,
-            coalesce(reference, ''),
-            coalesce(reference_book, ''),
-            coalesce(book_edition, ''),
-            coalesce(chapter_page, ''),
-            coalesce(subtopic, ''),
-            coalesce(exam_source, ''),
-            coalesce(options::text, ''),
-            coalesce(tags::text, ''),
-            coalesce(option_a_explanation, ''),
-            coalesce(option_b_explanation, ''),
-            coalesce(option_c_explanation, ''),
-            coalesce(option_d_explanation, ''),
+ALTER TABLE mcqs
+    ADD COLUMN IF NOT EXISTS search_vector tsvector
+    GENERATED ALWAYS AS (
+        to_tsvector(
+            'english'::regconfig,
+            coalesce(question_text, '') || ' ' ||
+            coalesce(explanation, '') || ' ' ||
+            coalesce(reference, '') || ' ' ||
+            coalesce(reference_book, '') || ' ' ||
+            coalesce(book_edition, '') || ' ' ||
+            coalesce(chapter_page, '') || ' ' ||
+            coalesce(subtopic, '') || ' ' ||
+            coalesce(exam_source, '') || ' ' ||
+            coalesce(options::text, '') || ' ' ||
+            coalesce(tags::text, '') || ' ' ||
+            coalesce(option_a_explanation, '') || ' ' ||
+            coalesce(option_b_explanation, '') || ' ' ||
+            coalesce(option_c_explanation, '') || ' ' ||
+            coalesce(option_d_explanation, '') || ' ' ||
             coalesce(option_e_explanation, '')
         )
-    )
-);
+    ) STORED;
+
+DROP INDEX IF EXISTS ix_mcqs_search_gin;
+CREATE INDEX ix_mcqs_search_gin ON mcqs USING GIN (search_vector);
 
 CREATE TABLE IF NOT EXISTS mcq_versions (
     id VARCHAR(36) PRIMARY KEY,
@@ -116,10 +118,11 @@ CREATE INDEX IF NOT EXISTS ix_mcq_reports_mcq_id ON mcq_reports(mcq_id);
 
 -- Add only the missing core specialty; all other core subjects are already
 -- represented by existing categories and remain untouched.
-INSERT INTO categories (name, slug, short_code, description, display_order)
+INSERT INTO categories (name, slug, short_code, description, display_order, created_at)
 SELECT 'General Orthopaedics', 'general-orthopaedics', 'GEN',
        'Cross-specialty principles, general assessment, and orthopaedic practice.',
-       coalesce((SELECT max(display_order) + 1 FROM categories), 1)
+       coalesce((SELECT max(display_order) + 1 FROM categories), 1),
+       NOW()
 WHERE NOT EXISTS (
     SELECT 1 FROM categories
     WHERE slug = 'general-orthopaedics'
