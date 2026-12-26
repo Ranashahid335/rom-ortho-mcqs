@@ -109,12 +109,7 @@ def create_app() -> FastAPI:
             headers={"Cache-Control": "public, max-age=3600"},
         )
 
-        @application.get("/.well-known/assetlinks.json", include_in_schema=False)
-    def assetlinks_json() -> FileResponse:
-        return FileResponse(
-            STATIC_DIR / ".well-known" / "assetlinks.json",
-            media_type="application/json",
-        )
+    @application.get("/sw.js", include_in_schema=False) (with 4 spaces before @) back right above 
 
     def service_worker() -> FileResponse:
         return FileResponse(
@@ -127,26 +122,10 @@ def create_app() -> FastAPI:
         )
 
     @application.get("/.well-known/assetlinks.json", include_in_schema=False)
-    def digital_asset_links() -> JSONResponse:
-        """Android Trusted Web Activity (TWA) verification file driven by env vars."""
-        fingerprints = [
-            fp.strip()
-            for fp in (settings.android_sha256_fingerprints or "").split(",")
-            if fp.strip()
-        ]
-        if not fingerprints:
-            return JSONResponse(content=[], status_code=200)
-        return JSONResponse(
-            content=[
-                {
-                    "relation": ["delegate_permission/common.handle_all_urls"],
-                    "target": {
-                        "namespace": "android_app",
-                        "package_name": settings.android_package_name,
-                        "sha256_cert_fingerprints": fingerprints,
-                    },
-                }
-            ]
+    def assetlinks_json() -> FileResponse:
+        return FileResponse(
+            STATIC_DIR / ".well-known" / "assetlinks.json",
+            media_type="application/json",
         )
 
     # Graceful handler if a route tries to access DB before DATABASE_URL is configured
