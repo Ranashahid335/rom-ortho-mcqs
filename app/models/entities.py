@@ -11,6 +11,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -164,12 +165,20 @@ class ExamAttempt(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     mode: Mapped[str] = mapped_column(String(20), nullable=False, default="mock")  # "practice" | "mock"
+    exam_type: Mapped[str] = mapped_column(String(32), nullable=False, default="full_mock")
     title: Mapped[str] = mapped_column(String(160), nullable=False, default="Ortho Assessment")
     category_ids: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     question_ids: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    filter_settings: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    negative_marking_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    negative_marking_value: Mapped[float] = mapped_column(Float, default=0.25, nullable=False)
+    include_attempted: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     total_questions: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     answered_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     correct_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    incorrect_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    unattempted_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_score: Mapped[float] = mapped_column(Float, nullable=False, default=0)
     score_percent: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     duration_minutes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     time_spent_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -191,6 +200,9 @@ class ExamAnswer(Base):
     attempt_id: Mapped[str] = mapped_column(ForeignKey("exam_attempts.id", ondelete="CASCADE"), nullable=False, index=True)
     mcq_id: Mapped[str] = mapped_column(ForeignKey("mcqs.id", ondelete="CASCADE"), nullable=False, index=True)
     selected_option: Mapped[Optional[str]] = mapped_column(String(4), nullable=True)
+    option_order: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    question_snapshot: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    awarded_points: Mapped[float] = mapped_column(Float, default=0, nullable=False)
     is_correct: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_flagged: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     answered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
