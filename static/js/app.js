@@ -24,6 +24,7 @@
   const state = {
     user: null,
     categories: [],
+    topics: [],
     route: "/",
     dbHealthy: true,
     deferredInstallPrompt: null,
@@ -64,7 +65,22 @@
       },
     },
     // Bank filters
-    bank: { page: 1, category_id: "", difficulty: "", status: "", search: "", bookmarked_only: false },
+    bank: {
+      page: 1,
+      category_id: "",
+      difficulty: "",
+      topic_id: "",
+      subtopic: "",
+      reference_search: "",
+      exam_source: "",
+      exam_year: "",
+      publication_status: "",
+      sort_by: "date",
+      sort_order: "desc",
+      status: "",
+      search: "",
+      bookmarked_only: false,
+    },
     // PDF staging
     pdfStaging: null,
   };
@@ -741,6 +757,7 @@
               <div>${esc(q.explanation || "No additional explanation provided for this question.")}</div>
               ${clinicalImage(q.explanation_image_url, "Explanation image")}
               ${q.reference ? `<div class="explanation-ref">Reference: ${esc(q.reference)}</div>` : ""}
+              ${Object.entries(q.option_explanations || {}).filter(([, text]) => text).map(([key, text]) => `<div class="option-rationale"><strong>${esc(key)} rationale:</strong> ${esc(text)}</div>`).join("")}
             </div>`
               : ""
           }
@@ -1158,7 +1175,7 @@
               )
               .join("")}
           </div>
-          ${practice && q.feedback ? `<div class="alert ${q.feedback.is_correct ? "alert-success" : "alert-danger"}"><strong>${q.feedback.is_correct ? "Correct" : "Not quite"}</strong><div>${esc(q.feedback.explanation || "")}</div>${clinicalImage(q.feedback.explanation_image_url, "Explanation image")}${q.feedback.reference ? `<small>${esc(q.feedback.reference)}</small>` : ""}</div>` : ""}
+          ${practice && q.feedback ? `<div class="alert ${q.feedback.is_correct ? "alert-success" : "alert-danger"}"><strong>${q.feedback.is_correct ? "Correct" : "Not quite"}</strong><div>${esc(q.feedback.explanation || "")}</div>${clinicalImage(q.feedback.explanation_image_url, "Explanation image")}${q.feedback.reference ? `<small>${esc(q.feedback.reference)}</small>` : ""}${Object.entries(q.feedback.option_explanations || {}).filter(([, text]) => text).map(([key, text]) => `<div class="option-rationale"><strong>${esc(key)} rationale:</strong> ${esc(text)}</div>`).join("")}</div>` : ""}
           ${q.selected_option ? `<button type="button" class="btn-link" id="e-clear-answer">Clear selected answer</button>` : ""}
 
           <div class="q-footer">
@@ -1353,7 +1370,7 @@
               ${(item.option_order?.length ? item.option_order : Object.keys(item.options || {}).sort())
                 .map(
                   (k) =>
-                    `<div class="${k === item.correct_option ? "is-ans" : ""}"><strong>${esc(k)}.</strong> ${esc(item.options[k])}</div>`
+                    `<div class="${k === item.correct_option ? "is-ans" : ""}"><strong>${esc(k)}.</strong> ${esc(item.options[k])}${item.option_explanations?.[k] ? `<small class="option-rationale">${esc(item.option_explanations[k])}</small>` : ""}</div>`
                 )
                 .join("")}
             </div>
@@ -1376,6 +1393,11 @@
   async function renderBank() {
     const root = $("#view-root");
     const b = state.bank;
+    try {
+      state.topics = await api("/api/categories/topics");
+    } catch (err) {
+      state.topics = [];
+    }
     root.innerHTML = `
       <div class="card" style="margin-bottom:16px;">
         <div class="section-header">
@@ -1391,9 +1413,9 @@
           </div>
         </div>
         <div class="filter-bar">
-          <input type="search" class="input" id="bank-search" placeholder="Search question stem, explanation, reference…" value="${esc(b.search)}" />
+          <input type="search" class="input" id="bank-search" placeholder="Full-text search: diagnosis, classification, stem, reference…" value="${esc(b.search)}" />
           <select class="input" id="bank-cat">
-            <option value="">All 15 Categories</option>
+            <option value="">All Subjects</option>
             ${state.categories
               .map((c) => `<option value="${c.id}" ${String(b.category_id) === String(c.id) ? "selected" : ""}>${esc(c.short_code)} · ${esc(c.name)}</option>`)
               .join("")}
@@ -1404,12 +1426,29 @@
             <option value="medium" ${b.difficulty === "medium" ? "selected" : ""}>Medium</option>
             <option value="hard" ${b.difficulty === "hard" ? "selected" : ""}>Hard</option>
           </select>
+          <select class="input" id="bank-topic">
+            <option value="">All topics</option>
+            ${state.topics.filter((topic) => topic.parent_id === null).map((topic) => `<option value="${topic.id}" ${String(b.topic_id) === String(topic.id) ? "selected" : ""}>${esc(topic.name)}</option>`).join("")}
+          </select>
+          <input type="search" class="input" id="bank-subtopic" placeholder="Subtopic" value="${esc(b.subtopic)}" />
+          <input type="search" class="input" id="bank-reference" placeholder="Book / reference" value="${esc(b.reference_search)}" />
+          <input type="search" class="input" id="bank-source" placeholder="Exam source" value="${esc(b.exam_source)}" />
+          <input type="number" class="input" id="bank-year" min="1900" max="2200" placeholder="Exam year" value="${esc(b.exam_year)}" />
+          <select class="input" id="bank-sort">
+            <option value="date-desc" ${b.sort_by === "date" && b.sort_order === "desc" ? "selected" : ""}>Newest first</option>
+            <option value="date-asc" ${b.sort_by === "date" && b.sort_order === "asc" ? "selected" : ""}>Oldest first</option>
+            <option value="updated-desc" ${b.sort_by === "updated" && b.sort_order === "desc" ? "selected" : ""}>Recently updated</option>
+            <option value="difficulty-asc" ${b.sort_by === "difficulty" && b.sort_order === "asc" ? "selected" : ""}>Difficulty: easy first</option>
+            <option value="difficulty-desc" ${b.sort_by === "difficulty" && b.sort_order === "desc" ? "selected" : ""}>Difficulty: hard first</option>
+          </select>
+          ${isEditorOrAdmin() ? `<select class="input" id="bank-publication"><option value="">All publication states</option>${["draft", "pending", "published"].map((item) => `<option value="${item}" ${b.publication_status === item ? "selected" : ""}>${item.charAt(0).toUpperCase() + item.slice(1)}</option>`).join("")}</select>` : ""}
           <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--text-secondary);cursor:pointer;">
             <input type="checkbox" id="bank-bm" ${b.bookmarked_only ? "checked" : ""} /> Saved
           </label>
           <button type="button" class="btn btn-secondary btn-sm" id="bank-apply">Filter</button>
         </div>
       </div>
+      ${isEditorOrAdmin() ? `<div class="card review-queue-panel"><div class="section-header"><div><h3>Publication review queue</h3><p class="muted">Pending submissions require approval before students can see them.</p></div><button type="button" class="btn btn-secondary btn-sm" id="bank-refresh-review">Refresh queue</button></div><div id="bank-review-queue"><span class="muted">Loading pending questions…</span></div></div>` : ""}
       <div id="bank-results"><div class="empty-state">Loading MCQs…</div></div>
     `;
 
@@ -1417,6 +1456,13 @@
       b.search = $("#bank-search").value.trim();
       b.category_id = $("#bank-cat").value;
       b.difficulty = $("#bank-diff").value;
+      b.topic_id = $("#bank-topic").value;
+      b.subtopic = $("#bank-subtopic").value.trim();
+      b.reference_search = $("#bank-reference").value.trim();
+      b.exam_source = $("#bank-source").value.trim();
+      b.exam_year = $("#bank-year").value;
+      b.publication_status = $("#bank-publication")?.value || "";
+      [b.sort_by, b.sort_order] = $("#bank-sort").value.split("-");
       b.bookmarked_only = $("#bank-bm").checked;
       b.page = 1;
       loadBankResults();
@@ -1428,7 +1474,11 @@
     });
     $("#bank-cat").addEventListener("change", applyFilter);
     $("#bank-diff").addEventListener("change", applyFilter);
+    $("#bank-topic").addEventListener("change", applyFilter);
     $("#bank-bm").addEventListener("change", applyFilter);
+    $("#bank-sort").addEventListener("change", applyFilter);
+    $("#bank-publication")?.addEventListener("change", applyFilter);
+    $("#bank-refresh-review")?.addEventListener("click", loadReviewQueue);
     $("#btn-new-mcq")?.addEventListener("click", () => openMcqModal(null));
     $("#btn-remove-duplicates")?.addEventListener("click", async () => {
       if (!window.confirm("Permanently remove duplicate MCQs? The most complete record in each group will be kept.")) return;
@@ -1442,6 +1492,36 @@
     });
 
     loadBankResults();
+    if (isEditorOrAdmin()) loadReviewQueue();
+  }
+
+  async function loadReviewQueue() {
+    const wrap = $("#bank-review-queue");
+    if (!wrap) return;
+    try {
+      const items = await api("/api/mcqs/governance/review-queue");
+      wrap.innerHTML = items.length ? items.map((item) => `
+        <article class="review-queue-item">
+          <div><span class="badge badge-medium">Pending</span><span class="cat-code">${esc(item.category_code)}</span><h4>${esc(item.question_text)}</h4><p class="muted">${esc(item.exam_source || item.reference_book || "No source metadata")} ${item.exam_year ? `· ${item.exam_year}` : ""} · Submitted ${formatDate(item.submitted_at)}</p></div>
+          <div class="review-queue-actions"><button type="button" class="btn btn-primary btn-sm" data-review-approve="${esc(item.id)}">Approve &amp; publish</button><button type="button" class="btn btn-secondary btn-sm" data-review-reject="${esc(item.id)}">Return as draft</button></div>
+        </article>`).join("") : `<p class="muted">No pending submissions.</p>`;
+      $$("[data-review-approve]", wrap).forEach((button) => button.addEventListener("click", () => reviewQuestion(button.dataset.reviewApprove, true)));
+      $$("[data-review-reject]", wrap).forEach((button) => button.addEventListener("click", () => reviewQuestion(button.dataset.reviewReject, false)));
+    } catch (err) {
+      wrap.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+    }
+  }
+
+  async function reviewQuestion(id, approved) {
+    const notes = approved ? "" : window.prompt("Add a note for the author (optional):") || "";
+    try {
+      await api(`/api/mcqs/${id}/review`, { method: "POST", body: { approved, notes } });
+      toast(approved ? "Question approved and published." : "Question returned as a draft.", "success");
+      loadReviewQueue();
+      loadBankResults();
+    } catch (err) {
+      toast(err.message, "error");
+    }
   }
 
   async function loadBankResults() {
@@ -1449,6 +1529,14 @@
     const params = new URLSearchParams({ page: String(b.page), page_size: "15" });
     if (b.category_id) params.set("category_id", b.category_id);
     if (b.difficulty) params.set("difficulty", b.difficulty);
+    if (b.topic_id) params.set("topic_id", b.topic_id);
+    if (b.subtopic) params.set("subtopic", b.subtopic);
+    if (b.reference_search) params.set("reference_search", b.reference_search);
+    if (b.exam_source) params.set("exam_source", b.exam_source);
+    if (b.exam_year) params.set("exam_year", b.exam_year);
+    if (b.publication_status) params.set("publication_status", b.publication_status);
+    params.set("sort_by", b.sort_by || "date");
+    params.set("sort_order", b.sort_order || "desc");
     if (b.search) params.set("search", b.search);
     if (b.bookmarked_only) params.set("bookmarked_only", "true");
 
@@ -1471,13 +1559,15 @@
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                   <span class="cat-code">${esc(m.category_code)}</span>
                   <span class="badge badge-${esc(m.difficulty)}">${esc(m.difficulty)}</span>
-                  ${m.status === "draft" ? `<span class="badge badge-neutral">Draft</span>` : ""}
+                  ${m.publication_status && m.publication_status !== "published" ? `<span class="badge ${m.publication_status === "pending" ? "badge-medium" : "badge-neutral"}">${esc(m.publication_status)}</span>` : ""}
                 </div>
                 <div style="display:flex;gap:6px;">
                   <button type="button" class="btn btn-sm ${m.is_bookmarked ? "btn-accent" : "btn-secondary"}" data-bm="${m.id}">${m.is_bookmarked ? "★" : "☆"}</button>
+                  ${!isEditorOrAdmin() ? `<button type="button" class="btn btn-sm btn-secondary" data-report="${m.id}">Report</button>` : ""}
                   ${
                     isEditorOrAdmin()
-                      ? `<button type="button" class="btn btn-sm btn-secondary" data-edit="${m.id}">Edit</button>
+                      ? `<button type="button" class="btn btn-sm btn-secondary" data-versions="${m.id}">Versions</button>
+                         <button type="button" class="btn btn-sm btn-secondary" data-edit="${m.id}">Edit</button>
                          <button type="button" class="btn btn-sm btn-danger" data-del="${m.id}">Delete</button>`
                       : ""
                   }
@@ -1489,10 +1579,17 @@
                 ${Object.keys(m.options || {})
                   .sort()
                   .map(
-                    (k) => `<div class="${k === m.correct_option ? "is-ans" : ""}"><strong>${esc(k)}.</strong> ${esc(m.options[k])}</div>`
+                    (k) => `<div class="${k === m.correct_option ? "is-ans" : ""}"><strong>${esc(k)}.</strong> ${esc(m.options[k])}${m.option_explanations?.[k] ? `<small class="option-rationale">${esc(m.option_explanations[k])}</small>` : ""}</div>`
                   )
                   .join("")}
               </div>
+              <div class="mcq-metadata-line">${[
+                m.subtopic && `Subtopic: ${m.subtopic}`,
+                m.reference_book && `${m.reference_book}${m.book_edition ? ` (${m.book_edition})` : ""}${m.chapter_page ? ` · ${m.chapter_page}` : ""}`,
+                m.exam_source && `${m.exam_source}${m.exam_year ? ` ${m.exam_year}` : ""}`,
+                m.author && `Author: ${m.author}`,
+                m.reviewer && `Reviewer: ${m.reviewer}`,
+              ].filter(Boolean).map(esc).join(" <span>·</span> ")}</div>
               ${
                 m.explanation || m.explanation_image_url
                   ? `<div class="explanation-box" style="margin-top:10px;"><strong>Explanation:</strong> ${esc(m.explanation || "")}${clinicalImage(m.explanation_image_url, "Explanation image")}</div>`
@@ -1527,6 +1624,12 @@
           if (found) openMcqModal(found);
         })
       );
+      $$("[data-report]", wrap).forEach((btn) =>
+        btn.addEventListener("click", () => openReportModal(btn.dataset.report))
+      );
+      $$("[data-versions]", wrap).forEach((btn) =>
+        btn.addEventListener("click", () => showMcqVersions(btn.dataset.versions))
+      );
       $$("[data-del]", wrap).forEach((btn) =>
         btn.addEventListener("click", async () => {
           if (!window.confirm("Delete this MCQ permanently from PostgreSQL?")) return;
@@ -1552,6 +1655,40 @@
     }
   }
 
+  function openReportModal(mcqId) {
+    openModal("Report a question", `
+      <form id="mcq-report-form">
+        <div class="field"><label for="report-reason">What needs attention?</label><select id="report-reason"><option value="incorrect_answer">Incorrect answer</option><option value="unclear">Unclear question</option><option value="duplicate">Duplicate question</option><option value="outdated">Outdated information</option><option value="other">Other</option></select></div>
+        <div class="field"><label for="report-details">Details</label><textarea id="report-details" maxlength="2000" placeholder="Describe the issue so an editor can review it."></textarea></div>
+        <div class="exam-modal-actions"><button type="button" class="btn btn-secondary" id="report-cancel">Cancel</button><button type="submit" class="btn btn-primary">Send report</button></div>
+      </form>`);
+    $("#report-cancel").addEventListener("click", closeModal);
+    $("#mcq-report-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try {
+        await api(`/api/mcqs/${mcqId}/reports`, {
+          method: "POST",
+          body: { reason: $("#report-reason").value, details: $("#report-details").value.trim() || null },
+        });
+        closeModal();
+        toast("Report sent to the editorial team.", "success");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  }
+
+  async function showMcqVersions(mcqId) {
+    try {
+      const versions = await api(`/api/mcqs/${mcqId}/versions`);
+      openModal("Question version history", versions.length
+        ? `<div class="version-history">${versions.map((version) => `<article><strong>Version ${version.version_number}</strong><span class="muted">${formatDate(version.created_at)}</span><p>${esc(version.snapshot.question_text || "")}</p><small>${esc(version.snapshot.publication_status || version.snapshot.status || "")} · ${esc(version.snapshot.reference_book || version.snapshot.reference || "No reference")}</small></article>`).join("")}</div>`
+        : `<p class="muted">No saved versions.</p>`);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
   function openMcqModal(mcq) {
     const isEdit = !!mcq;
     const opts = (mcq && mcq.options) || { A: "", B: "", C: "", D: "", E: "" };
@@ -1571,6 +1708,10 @@
           <label for="m-stem">Question Stem</label>
           <textarea id="m-stem" required minlength="8" placeholder="Enter clinical vignette / question stem…">${esc(mcq ? mcq.question_text : "")}</textarea>
         </div>
+        <div class="form-grid-2">
+          <div class="field"><label for="m-topic">Topic</label><select id="m-topic"><option value="">No topic</option>${state.topics.filter((topic) => topic.parent_id === null).map((topic) => `<option value="${topic.id}" ${String(mcq?.topic_id || "") === String(topic.id) ? "selected" : ""}>${esc(topic.name)}</option>`).join("")}</select></div>
+          <div class="field"><label for="m-subtopic">Subtopic</label><input id="m-subtopic" maxlength="160" value="${esc(mcq?.subtopic || "")}" placeholder="Optional subtopic label" /></div>
+        </div>
         ${
           !isEdit
             ? `<label style="display:inline-flex;align-items:center;gap:8px;margin:0 0 14px;font-size:13px;font-weight:600;color:var(--text-secondary);cursor:pointer;">
@@ -1586,6 +1727,7 @@
             <div class="field">
               <label for="m-opt-${k}">Option ${k}${k === "E" ? " (Optional)" : ""}</label>
               <input type="text" id="m-opt-${k}" value="${esc(opts[k] || "")}" ${k === "A" || k === "B" ? "required" : ""} />
+              <input type="text" id="m-opt-exp-${k}" class="option-rationale-input" maxlength="2000" value="${esc(mcq?.option_explanations?.[k] || "")}" placeholder="Option ${k} rationale (optional)" />
             </div>`
             )
             .join("")}
@@ -1608,10 +1750,11 @@
             </select>
           </div>
           <div class="field">
-            <label for="m-status">Status</label>
-            <select id="m-status">
-              <option value="published" ${!mcq || mcq.status === "published" ? "selected" : ""}>Published</option>
-              <option value="draft" ${mcq && mcq.status === "draft" ? "selected" : ""}>Draft</option>
+            <label for="m-publication-status">Publication state</label>
+            <select id="m-publication-status">
+              <option value="draft" ${mcq?.publication_status === "draft" || (mcq?.publication_status === null && mcq?.status === "draft") ? "selected" : ""}>Draft</option>
+              <option value="pending" ${(!mcq && !isSuperAdmin()) || mcq?.publication_status === "pending" ? "selected" : ""}>Pending approval</option>
+              <option value="published" ${(isSuperAdmin() && (!mcq || mcq.publication_status === "published" || mcq.status === "published")) ? "selected" : ""} ${!isSuperAdmin() ? "disabled" : ""}>Published</option>
             </select>
           </div>
         </div>
@@ -1624,6 +1767,17 @@
           <label for="m-ref">Reference (Optional)</label>
           <input type="text" id="m-ref" value="${esc(mcq ? mcq.reference || "" : "")}" placeholder="e.g. Miller's Review of Orthopaedics" />
         </div>
+        <details class="metadata-editor">
+          <summary>Publication, exam source &amp; authorship metadata</summary>
+          <div class="form-grid-2">
+            <div class="field"><label for="m-reference-book">Reference book</label><input id="m-reference-book" maxlength="255" value="${esc(mcq?.reference_book || "")}" /></div>
+            <div class="field"><label for="m-book-edition">Book edition</label><input id="m-book-edition" maxlength="80" value="${esc(mcq?.book_edition || "")}" /></div>
+            <div class="field"><label for="m-chapter-page">Chapter / page</label><input id="m-chapter-page" maxlength="120" value="${esc(mcq?.chapter_page || "")}" /></div>
+            <div class="field"><label for="m-exam-source">Exam source</label><input id="m-exam-source" maxlength="160" value="${esc(mcq?.exam_source || "")}" /></div>
+            <div class="field"><label for="m-exam-year">Exam year</label><input id="m-exam-year" type="number" min="1900" max="2200" value="${esc(mcq?.exam_year || "")}" /></div>
+            <div class="field"><label for="m-author">Author</label><input id="m-author" maxlength="160" value="${esc(mcq?.author || state.user?.full_name || "")}" /></div>
+          </div>
+        </details>
         <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px;">
           <button type="button" class="btn btn-secondary" id="m-cancel">Cancel</button>
           <button type="submit" class="btn btn-primary">${isEdit ? "Save Changes" : "Create MCQ"}</button>
@@ -1646,9 +1800,23 @@
         options,
         correct_option: $("#m-correct").value,
         difficulty: $("#m-diff").value,
-        status: $("#m-status").value,
+        status: $("#m-publication-status").value === "published" ? "published" : "draft",
+        publication_status: $("#m-publication-status").value,
         explanation: $("#m-exp").value.trim(),
         reference: $("#m-ref").value.trim() || null,
+        option_a_explanation: $("#m-opt-exp-A").value.trim() || null,
+        option_b_explanation: $("#m-opt-exp-B").value.trim() || null,
+        option_c_explanation: $("#m-opt-exp-C").value.trim() || null,
+        option_d_explanation: $("#m-opt-exp-D").value.trim() || null,
+        option_e_explanation: $("#m-opt-exp-E").value.trim() || null,
+        topic_id: $("#m-topic").value ? Number($("#m-topic").value) : null,
+        subtopic: $("#m-subtopic").value.trim() || null,
+        reference_book: $("#m-reference-book").value.trim() || null,
+        book_edition: $("#m-book-edition").value.trim() || null,
+        chapter_page: $("#m-chapter-page").value.trim() || null,
+        exam_source: $("#m-exam-source").value.trim() || null,
+        exam_year: $("#m-exam-year").value ? Number($("#m-exam-year").value) : null,
+        author: $("#m-author").value.trim() || null,
         question_image_url: $('[data-image-control="question_image_url"]').dataset.imageUrl || null,
         explanation_image_url: $('[data-image-control="explanation_image_url"]').dataset.imageUrl || null,
       };
@@ -1673,6 +1841,12 @@
 
   async function renderUpload() {
     const root = $("#view-root");
+    try {
+      state.topics = await api("/api/categories/topics");
+    } catch (err) {
+      state.topics = [];
+      toast(`Could not load topic taxonomy: ${err.message}`, "error");
+    }
     root.innerHTML = `
       <div class="card" style="margin-bottom:20px;">
         <div class="section-header">
@@ -1809,10 +1983,24 @@
                       .map((c) => `<option value="${c.id}" ${c.id === m.suggested_category_id ? "selected" : ""}>${esc(c.short_code)} · ${esc(c.name)}</option>`)
                       .join("")}
                   </select>
+                  <select class="input st-topic" style="max-width:260px;padding:6px 10px;">
+                    <option value="">No topic</option>
+                    ${state.topics.filter((topic) => topic.category_id === m.suggested_category_id).map((topic) => `<option value="${topic.id}">${topic.parent_id ? "↳ " : ""}${esc(topic.name)}</option>`).join("")}
+                  </select>
                 </div>
+                ${(m.validation_warnings || []).map((warning) => `<div class="alert alert-warning">${esc(warning)}</div>`).join("")}
                 <div class="field">
                   <label>Stem</label>
                   <textarea class="st-stem">${esc(m.question_text)}</textarea>
+                </div>
+                <div class="form-grid-2">
+                  <div class="field"><label>Subtopic</label><input class="st-subtopic" maxlength="160" value="${esc(m.subtopic || "")}" /></div>
+                  <div class="field"><label>Reference book</label><input class="st-reference-book" maxlength="255" value="${esc(m.reference_book || "")}" /></div>
+                  <div class="field"><label>Book edition</label><input class="st-book-edition" maxlength="80" value="${esc(m.book_edition || "")}" /></div>
+                  <div class="field"><label>Chapter / page</label><input class="st-chapter-page" maxlength="120" value="${esc(m.chapter_page || "")}" /></div>
+                  <div class="field"><label>Exam source</label><input class="st-exam-source" maxlength="160" value="${esc(m.exam_source || "")}" /></div>
+                  <div class="field"><label>Exam year</label><input class="st-exam-year" type="number" min="1900" max="2200" value="${esc(m.exam_year || "")}" /></div>
+                  <div class="field"><label>Author</label><input class="st-author" maxlength="160" value="${esc(m.author || state.user?.full_name || "")}" /></div>
                 </div>
                 ${imageControl("question_image_url", "Question Image (X-ray / Clinical Photo)", m.question_image_url)}
                 <div class="form-grid-2">
@@ -1823,6 +2011,7 @@
                     <div class="field">
                       <label>Option ${esc(k)}</label>
                       <input type="text" class="st-opt" data-k="${esc(k)}" value="${esc(m.options[k])}" />
+                      <input type="text" class="st-opt-exp" data-k="${esc(k)}" maxlength="2000" placeholder="Option ${esc(k)} rationale (optional)" value="${esc(m[`option_${k.toLowerCase()}_explanation`] || "")}" />
                     </div>`
                     )
                     .join("")}
@@ -1850,6 +2039,13 @@
     `;
 
     bindImageControls(area);
+    $$(".staging-card", area).forEach((card) => {
+      $(".st-cat", card).addEventListener("change", (event) => {
+        const categoryId = Number(event.target.value);
+        const topicSelect = $(".st-topic", card);
+        topicSelect.innerHTML = `<option value="">No topic</option>${state.topics.filter((topic) => topic.category_id === categoryId).map((topic) => `<option value="${topic.id}">${topic.parent_id ? "↳ " : ""}${esc(topic.name)}</option>`).join("")}`;
+      });
+    });
     $("#btn-toggle-raw").addEventListener("click", () => {
       $("#raw-text-preview").classList.toggle("hidden");
     });
@@ -1865,10 +2061,23 @@
         });
         items.push({
           category_id: Number($(".st-cat", card).value),
+          topic_id: $(".st-topic", card).value ? Number($(".st-topic", card).value) : null,
           question_text: $(".st-stem", card).value.trim(),
           options,
           correct_option: $(".st-correct", card).value,
           explanation: $(".st-exp", card).value.trim(),
+          subtopic: $(".st-subtopic", card).value.trim() || null,
+          reference_book: $(".st-reference-book", card).value.trim() || null,
+          book_edition: $(".st-book-edition", card).value.trim() || null,
+          chapter_page: $(".st-chapter-page", card).value.trim() || null,
+          exam_source: $(".st-exam-source", card).value.trim() || null,
+          exam_year: $(".st-exam-year", card).value ? Number($(".st-exam-year", card).value) : null,
+          author: $(".st-author", card).value.trim() || null,
+          option_a_explanation: $('.st-opt-exp[data-k="A"]', card)?.value.trim() || null,
+          option_b_explanation: $('.st-opt-exp[data-k="B"]', card)?.value.trim() || null,
+          option_c_explanation: $('.st-opt-exp[data-k="C"]', card)?.value.trim() || null,
+          option_d_explanation: $('.st-opt-exp[data-k="D"]', card)?.value.trim() || null,
+          option_e_explanation: $('.st-opt-exp[data-k="E"]', card)?.value.trim() || null,
           question_image_url: $('[data-image-control="question_image_url"]', card).dataset.imageUrl || null,
           explanation_image_url: $('[data-image-control="explanation_image_url"]', card).dataset.imageUrl || null,
           difficulty: "medium",
@@ -2086,6 +2295,29 @@
           </div>
         </div>
 
+        <div class="card taxonomy-admin-card">
+          <div class="section-header"><div><h3>Orthopaedic subjects &amp; taxonomy</h3><p class="muted">Add subjects, topics, and subtopics without removing existing categories.</p></div></div>
+          <form id="new-subject-form" class="form-grid-2 taxonomy-create-form">
+            <div class="field"><label for="subject-name">New subject</label><input id="subject-name" required minlength="2" maxlength="120" placeholder="e.g. Paediatric Spine" /></div>
+            <div class="field"><label for="subject-code">Short code</label><input id="subject-code" required minlength="2" maxlength="12" placeholder="e.g. PSP" /></div>
+            <div class="field"><label for="subject-description">Description</label><input id="subject-description" maxlength="4000" /></div>
+            <button type="submit" class="btn btn-primary">Add subject</button>
+          </form>
+          <form id="new-topic-form" class="form-grid-2 taxonomy-create-form">
+            <div class="field"><label for="topic-subject">Subject</label><select id="topic-subject" required>${state.categories.map((category) => `<option value="${category.id}">${esc(category.short_code)} · ${esc(category.name)}</option>`).join("")}</select></div>
+            <div class="field"><label for="topic-parent">Parent topic (select for subtopic)</label><select id="topic-parent"><option value="">Create top-level topic</option>${state.topics.filter((topic) => topic.parent_id === null).map((topic) => `<option value="${topic.id}">${esc(topic.name)}</option>`).join("")}</select></div>
+            <div class="field"><label for="topic-name">Topic / subtopic name</label><input id="topic-name" required minlength="2" maxlength="160" /></div>
+            <div class="field"><label for="topic-description">Description</label><input id="topic-description" maxlength="4000" /></div>
+            <button type="submit" class="btn btn-secondary">Add topic</button>
+          </form>
+          <div id="taxonomy-topic-list" class="taxonomy-topic-list">${state.topics.map((topic) => `<span class="taxonomy-chip">${esc(state.categories.find((category) => category.id === topic.category_id)?.short_code || "")} · ${topic.parent_id ? "↳ " : ""}${esc(topic.name)}</span>`).join("") || `<span class="muted">No topics created yet.</span>`}</div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-bottom:12px;">Open MCQ Reports</h3>
+          <div id="admin-mcq-reports"><p class="muted">Loading reports…</p></div>
+        </div>
+
         <div class="card">
           <h3 style="margin-bottom:12px;">Recent Audit Activity</h3>
           <div class="table-wrap">
@@ -2110,6 +2342,39 @@
       `;
 
       $("#btn-add-user").addEventListener("click", openCreateUserModal);
+      $("#new-subject-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        try {
+          await api("/api/categories", { method: "POST", body: {
+            name: $("#subject-name").value.trim(),
+            short_code: $("#subject-code").value.trim().toUpperCase(),
+            description: $("#subject-description").value.trim(),
+          } });
+          toast("Subject added.", "success");
+          state.categories = await api("/api/categories");
+          state.topics = await api("/api/categories/topics");
+          renderAdmin();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+      $("#new-topic-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        try {
+          await api("/api/categories/topics", { method: "POST", body: {
+            category_id: Number($("#topic-subject").value),
+            parent_id: $("#topic-parent").value ? Number($("#topic-parent").value) : null,
+            name: $("#topic-name").value.trim(),
+            description: $("#topic-description").value.trim(),
+          } });
+          toast("Topic added.", "success");
+          state.topics = await api("/api/categories/topics");
+          renderAdmin();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+      loadAdminMcqReports();
 
       $$("[data-user-role]").forEach((sel) =>
         sel.addEventListener("change", async () => {
@@ -2154,6 +2419,35 @@
       );
     } catch (err) {
       root.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  }
+
+  async function loadAdminMcqReports() {
+    const wrap = $("#admin-mcq-reports");
+    if (!wrap) return;
+    try {
+      const reports = await api("/api/mcqs/governance/reports");
+      wrap.innerHTML = reports.length ? reports.map((report) => `
+        <article class="report-review-item">
+          <div><strong>${esc(report.reason.replaceAll("_", " "))}</strong><p>${esc(report.details || "No additional details.")}</p><small class="muted">MCQ ${esc(report.mcq_id)} · ${formatDate(report.created_at)}</small></div>
+          <button type="button" class="btn btn-secondary btn-sm" data-resolve-report="${esc(report.id)}">Resolve</button>
+        </article>`).join("") : `<p class="muted">No open reports.</p>`;
+      $$("[data-resolve-report]", wrap).forEach((button) => button.addEventListener("click", async () => {
+        const resolution = window.prompt("Add resolution notes:");
+        if (!resolution) return;
+        try {
+          await api(`/api/mcqs/governance/reports/${button.dataset.resolveReport}`, {
+            method: "PATCH",
+            body: { status: "resolved", resolution },
+          });
+          toast("Report resolved.", "success");
+          loadAdminMcqReports();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      }));
+    } catch (err) {
+      wrap.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
     }
   }
 

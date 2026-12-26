@@ -60,6 +60,21 @@ def _snapshot(mcq: MCQ, cat: Category | None) -> dict[str, Any]:
         "correct_option": mcq.correct_option,
         "explanation": mcq.explanation or "",
         "reference": mcq.reference,
+        "option_explanations": {
+            "A": mcq.option_a_explanation,
+            "B": mcq.option_b_explanation,
+            "C": mcq.option_c_explanation,
+            "D": mcq.option_d_explanation,
+            "E": mcq.option_e_explanation,
+        },
+        "topic_id": mcq.topic_id,
+        "topic_name": mcq.topic.name if mcq.topic else None,
+        "subtopic": mcq.subtopic,
+        "reference_book": mcq.reference_book,
+        "book_edition": mcq.book_edition,
+        "chapter_page": mcq.chapter_page,
+        "exam_source": mcq.exam_source,
+        "exam_year": mcq.exam_year,
         "difficulty": mcq.difficulty.value,
         "question_image_url": mcq.question_image_url,
         "explanation_image_url": mcq.explanation_image_url,
@@ -164,15 +179,16 @@ def _make_result(
         subject["correct"] += int(is_correct)
 
         tags = snapshot.get("tags") or []
-        if isinstance(tags, list):
-            for tag in tags:
-                label = str(tag).strip()
-                if label:
-                    topic = topic_stats.setdefault(
-                        label, {"topic": label, "total": 0, "correct": 0}
-                    )
-                    topic["total"] += 1
-                    topic["correct"] += int(is_correct)
+        topic_labels = list(tags) if isinstance(tags, list) else []
+        topic_labels.extend((snapshot.get("topic_name"), snapshot.get("subtopic")))
+        for tag in dict.fromkeys(topic_labels):
+            label = str(tag or "").strip()
+            if label:
+                topic = topic_stats.setdefault(
+                    label, {"topic": label, "total": 0, "correct": 0}
+                )
+                topic["total"] += 1
+                topic["correct"] += int(is_correct)
 
         options = snapshot.get("options") or (mcq.options if mcq else {})
         review.append(
@@ -194,6 +210,9 @@ def _make_result(
                 "is_flagged": answer.is_flagged,
                 "explanation": snapshot.get("explanation", ""),
                 "reference": snapshot.get("reference"),
+                "option_explanations": snapshot.get("option_explanations") or {},
+                "topic_name": snapshot.get("topic_name"),
+                "subtopic": snapshot.get("subtopic"),
                 "difficulty": snapshot.get("difficulty", "medium"),
                 "awarded_points": answer.awarded_points,
             }
@@ -659,6 +678,7 @@ def save_exam_answer(
                 "explanation": (answer.question_snapshot or {}).get("explanation", ""),
                 "explanation_image_url": (answer.question_snapshot or {}).get("explanation_image_url"),
                 "reference": (answer.question_snapshot or {}).get("reference"),
+                "option_explanations": (answer.question_snapshot or {}).get("option_explanations") or {},
             }
         )
     return response

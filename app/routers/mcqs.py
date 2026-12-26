@@ -9,7 +9,7 @@ from typing import Optional
 import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import Text, desc, func, or_, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -19,12 +19,23 @@ from app.models.entities import (
     Category,
     DifficultyLevel,
     MCQ,
+    MCQReport,
+    MCQVersion,
     McqStatus,
     PracticeRecord,
+    Topic,
     User,
     UserRole,
+    utcnow,
 )
-from app.schemas.dto import McqCreate, McqUpdate, PracticeAnswerRequest
+from app.schemas.dto import (
+    MCQReportCreate,
+    MCQReportResolution,
+    MCQReviewRequest,
+    McqCreate,
+    McqUpdate,
+    PracticeAnswerRequest,
+)
 from app.services.image_storage import upload_image_to_supabase
 from app.utils.audit import log_audit
 from app.utils.deps import get_current_user, require_editor_or_admin, require_super_admin
@@ -53,6 +64,28 @@ def _serialize_mcq(
         "status": mcq.status.value,
         "tags": mcq.tags or [],
         "reference": mcq.reference,
+        "option_explanations": {
+            "A": mcq.option_a_explanation,
+            "B": mcq.option_b_explanation,
+            "C": mcq.option_c_explanation,
+            "D": mcq.option_d_explanation,
+            "E": mcq.option_e_explanation,
+        },
+        "subtopic": mcq.subtopic,
+        "topic_id": mcq.topic_id,
+        "reference_book": mcq.reference_book,
+        "book_edition": mcq.book_edition,
+        "chapter_page": mcq.chapter_page,
+        "exam_source": mcq.exam_source,
+        "exam_year": mcq.exam_year,
+        "author": mcq.author,
+        "reviewer": mcq.reviewer,
+        "publication_status": mcq.publication_status or (
+            "published" if mcq.status == McqStatus.PUBLISHED else "draft"
+        ),
+        "submitted_at": mcq.submitted_at.isoformat() if mcq.submitted_at else None,
+        "reviewed_at": mcq.reviewed_at.isoformat() if mcq.reviewed_at else None,
+        "published_at": mcq.published_at.isoformat() if mcq.published_at else None,
         "is_bookmarked": mcq.id in bookmarked_ids,
         "created_at": mcq.created_at.isoformat() if mcq.created_at else None,
         "updated_at": mcq.updated_at.isoformat() if mcq.updated_at else None,
@@ -61,6 +94,41 @@ def _serialize_mcq(
         data["correct_option"] = mcq.correct_option
         data["explanation"] = mcq.explanation
     return data
+
+
+def _snapshot_mcq(mcq: MCQ) -> dict:
+    snapshot = {}
+    for column in MCQ.__table__.columns:
+        if column.name in {"id", "created_at", "updated_at"}:
+            continue
+        value = getattr(mcq, column.name)
+        if isinstance(value, (DifficultyLevel, McqStatus)):
+            value = value.value
+        elif hasattr(value, "isoformat"):
+            value = value.isoformat()
+        snapshot[column.name] = value
+    return snapshot
+
+
+def _save_mcq_version(db: Session, mcq: MCQ, actor: User) -> None:
+    latest = db.scalar(
+        select(func.max(MCQVersion.version_number)).where(MCQVersion.mcq_id == mcq.id)
+    ) or 0
+    db.add(
+        MCQVersion(
+            mcq_id=mcq.id,
+            version_number=latest + 1,
+            snapshot=_snapshot_mcq(mcq),
+            changed_by=actor.id,
+        )
+    )
+
+
+def _publication_filter():
+    return or_(
+        MCQ.publication_status == "published",
+        (MCQ.publication_status.is_(None)) & (MCQ.status == McqStatus.PUBLISHED),
+    )
 
 
 def _cat_map(db: Session) -> dict[int, Category]:
@@ -100,6 +168,18 @@ def list_mcqs(
     category_id: Optional[int] = None,
     difficulty: Optional[DifficultyLevel] = None,
     status_filter: Optional[McqStatus] = Query(default=None, alias="status"),
+    publication_status: Optional[str] = Query(default=None, pattern="^(draft|pending|published)$"),
+    topic_id: Optional[int] = None,
+    subtopic: Optional[str] = None,
+    reference_search: Optional[str] = None,
+    exam_source: Optional[str] = None,
+    exam_year: Optional[int] = Query(default=None, ge=1900, le=2200),
+    author: Optional[str] = None,
+    reviewer: Optional[str] = None,
+    diagnosis: Optional[str] = None,
+    classification: Optional[str] = None,
+    sort_by: str = Query(default="date", pattern="^(date|updated|difficulty)$"),
+    sort_order: str = Query(default="desc", pattern="^(asc|desc)$"),
     search: Optional[str] = None,
     bookmarked_only: bool = False,
     page: int = Query(default=1, ge=1),
@@ -112,31 +192,119 @@ def list_mcqs(
 
     stmt = select(MCQ)
     if not is_privileged:
-        stmt = stmt.where(MCQ.status == McqStatus.PUBLISHED)
-    elif status_filter:
+        stmt = stmt.where(_publication_filter())
+    if status_filter:
         stmt = stmt.where(MCQ.status == status_filter)
+    if publication_status:
+        if publication_status == "published":
+            stmt = stmt.where(_publication_filter())
+        else:
+            stmt = stmt.where(
+                MCQ.publication_status == publication_status
+                if publication_status == "pending"
+                else or_(
+                    MCQ.publication_status == "draft",
+                    (MCQ.publication_status.is_(None)) & (MCQ.status == McqStatus.DRAFT),
+                )
+            )
 
     if category_id:
         stmt = stmt.where(MCQ.category_id == category_id)
     if difficulty:
         stmt = stmt.where(MCQ.difficulty == difficulty)
-    if search and search.strip():
-        pattern = f"%{search.strip()}%"
+    if topic_id:
+        stmt = stmt.where(MCQ.topic_id == topic_id)
+    if subtopic and subtopic.strip():
+        stmt = stmt.where(MCQ.subtopic.ilike(f"%{subtopic.strip()}%"))
+    if reference_search and reference_search.strip():
+        pattern = f"%{reference_search.strip()}%"
         stmt = stmt.where(
             or_(
-                MCQ.question_text.ilike(pattern),
-                MCQ.explanation.ilike(pattern),
                 MCQ.reference.ilike(pattern),
+                MCQ.reference_book.ilike(pattern),
+                MCQ.book_edition.ilike(pattern),
+                MCQ.chapter_page.ilike(pattern),
             )
         )
+    if exam_source and exam_source.strip():
+        stmt = stmt.where(MCQ.exam_source.ilike(f"%{exam_source.strip()}%"))
+    if exam_year:
+        stmt = stmt.where(MCQ.exam_year == exam_year)
+    if author and author.strip():
+        stmt = stmt.where(MCQ.author.ilike(f"%{author.strip()}%"))
+    if reviewer and reviewer.strip():
+        stmt = stmt.where(MCQ.reviewer.ilike(f"%{reviewer.strip()}%"))
+    for metadata_term in (diagnosis, classification):
+        if metadata_term and metadata_term.strip():
+            pattern = f"%{metadata_term.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    MCQ.question_text.ilike(pattern),
+                    MCQ.explanation.ilike(pattern),
+                    MCQ.options.cast(Text).ilike(pattern),
+                    MCQ.tags.cast(Text).ilike(pattern),
+                    MCQ.subtopic.ilike(pattern),
+                )
+            )
+    if search and search.strip():
+        if db.bind and db.bind.dialect.name == "postgresql":
+            searchable = func.concat_ws(
+                " ",
+                MCQ.question_text,
+                MCQ.explanation,
+                func.coalesce(MCQ.reference, ""),
+                func.coalesce(MCQ.reference_book, ""),
+                func.coalesce(MCQ.book_edition, ""),
+                func.coalesce(MCQ.chapter_page, ""),
+                func.coalesce(MCQ.subtopic, ""),
+                func.coalesce(MCQ.exam_source, ""),
+                func.coalesce(MCQ.options.cast(Text), ""),
+                func.coalesce(MCQ.tags.cast(Text), ""),
+                func.coalesce(MCQ.option_a_explanation, ""),
+                func.coalesce(MCQ.option_b_explanation, ""),
+                func.coalesce(MCQ.option_c_explanation, ""),
+                func.coalesce(MCQ.option_d_explanation, ""),
+                func.coalesce(MCQ.option_e_explanation, ""),
+            )
+            stmt = stmt.where(
+                func.to_tsvector("english", searchable).op("@@")(
+                    func.websearch_to_tsquery("english", search.strip())
+                )
+            )
+        else:
+            pattern = f"%{search.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    MCQ.question_text.ilike(pattern),
+                    MCQ.explanation.ilike(pattern),
+                    MCQ.reference.ilike(pattern),
+                    MCQ.reference_book.ilike(pattern),
+                    MCQ.book_edition.ilike(pattern),
+                    MCQ.chapter_page.ilike(pattern),
+                    MCQ.exam_source.ilike(pattern),
+                    MCQ.options.cast(Text).ilike(pattern),
+                    MCQ.tags.cast(Text).ilike(pattern),
+                    MCQ.option_a_explanation.ilike(pattern),
+                    MCQ.option_b_explanation.ilike(pattern),
+                    MCQ.option_c_explanation.ilike(pattern),
+                    MCQ.option_d_explanation.ilike(pattern),
+                    MCQ.option_e_explanation.ilike(pattern),
+                )
+            )
     if bookmarked_only:
         if not bookmarked_ids:
             return {"items": [], "total": 0, "page": page, "page_size": page_size, "pages": 0}
         stmt = stmt.where(MCQ.id.in_(bookmarked_ids))
 
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    sort_column = {
+        "date": MCQ.created_at,
+        "updated": MCQ.updated_at,
+        "difficulty": MCQ.difficulty,
+    }[sort_by]
+    sort_expression = sort_column.desc() if sort_order == "desc" else sort_column.asc()
     rows = db.scalars(
-        stmt.order_by(desc(MCQ.created_at))
+        stmt.order_by(sort_expression, desc(MCQ.id))
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()
@@ -216,6 +384,8 @@ def record_practice_answer(
     if not mcq:
         raise HTTPException(status_code=404, detail="MCQ not found.")
     selected = payload.selected_option.strip().upper()
+    if selected not in {option.upper() for option in (mcq.options or {})}:
+        raise HTTPException(status_code=400, detail="Selected option is not valid for this question.")
     is_correct = selected == mcq.correct_option.upper()
 
     rec = PracticeRecord(
@@ -237,6 +407,13 @@ def record_practice_answer(
         "question_image_url": mcq.question_image_url,
         "explanation_image_url": mcq.explanation_image_url,
         "reference": mcq.reference,
+        "option_explanations": {
+            "A": mcq.option_a_explanation,
+            "B": mcq.option_b_explanation,
+            "C": mcq.option_c_explanation,
+            "D": mcq.option_d_explanation,
+            "E": mcq.option_e_explanation,
+        },
     }
 
 
@@ -312,9 +489,164 @@ def get_mcq(
     mcq = db.scalar(select(MCQ).where(MCQ.id == mcq_id))
     if not mcq:
         raise HTTPException(status_code=404, detail="MCQ not found.")
-    if mcq.status != McqStatus.PUBLISHED and current_user.role == UserRole.READER:
+    if not (
+        mcq.publication_status == "published"
+        or (mcq.publication_status is None and mcq.status == McqStatus.PUBLISHED)
+    ) and current_user.role == UserRole.READER:
         raise HTTPException(status_code=403, detail="This MCQ is not published.")
     return _serialize_mcq(mcq, _cat_map(db), _bookmarked_set(db, current_user.id))
+
+
+@router.get("/{mcq_id}/versions")
+def list_mcq_versions(
+    mcq_id: str,
+    db: Session = Depends(get_db),
+    _editor: User = Depends(require_editor_or_admin),
+) -> list[dict]:
+    if not db.get(MCQ, mcq_id):
+        raise HTTPException(status_code=404, detail="MCQ not found.")
+    versions = db.scalars(
+        select(MCQVersion)
+        .where(MCQVersion.mcq_id == mcq_id)
+        .order_by(desc(MCQVersion.version_number))
+    ).all()
+    return [
+        {
+            "id": version.id,
+            "version_number": version.version_number,
+            "snapshot": version.snapshot,
+            "changed_by": version.changed_by,
+            "created_at": version.created_at.isoformat() if version.created_at else None,
+        }
+        for version in versions
+    ]
+
+
+@router.post("/{mcq_id}/reports", status_code=201)
+def report_mcq(
+    mcq_id: str,
+    payload: MCQReportCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    mcq = db.get(MCQ, mcq_id)
+    if not mcq or not (
+        mcq.publication_status == "published"
+        or (mcq.publication_status is None and mcq.status == McqStatus.PUBLISHED)
+    ):
+        raise HTTPException(status_code=404, detail="Published MCQ not found.")
+    existing = db.scalar(
+        select(MCQReport.id).where(
+            MCQReport.mcq_id == mcq_id,
+            MCQReport.reported_by == user.id,
+            MCQReport.status == "open",
+        )
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail="You already have an open report for this MCQ.")
+    report = MCQReport(
+        mcq_id=mcq_id,
+        reported_by=user.id,
+        reason=payload.reason,
+        details=(payload.details or "").strip() or None,
+    )
+    db.add(report)
+    db.commit()
+    db.refresh(report)
+    return {"id": report.id, "status": report.status, "created_at": report.created_at.isoformat()}
+
+
+@router.get("/governance/review-queue")
+def list_review_queue(
+    db: Session = Depends(get_db),
+    _editor: User = Depends(require_editor_or_admin),
+) -> list[dict]:
+    items = db.scalars(
+        select(MCQ)
+        .where(MCQ.publication_status == "pending")
+        .order_by(MCQ.submitted_at, MCQ.created_at)
+        .limit(200)
+    ).all()
+    return [_serialize_mcq(item, _cat_map(db), set()) for item in items]
+
+
+@router.post("/{mcq_id}/review")
+def review_mcq(
+    mcq_id: str,
+    payload: MCQReviewRequest,
+    db: Session = Depends(get_db),
+    reviewer: User = Depends(require_editor_or_admin),
+) -> dict:
+    mcq = db.get(MCQ, mcq_id)
+    if not mcq:
+        raise HTTPException(status_code=404, detail="MCQ not found.")
+    if mcq.publication_status != "pending":
+        raise HTTPException(status_code=409, detail="Only pending MCQs can be reviewed.")
+    if reviewer.role != UserRole.SUPER_ADMIN and mcq.created_by == reviewer.id:
+        raise HTTPException(status_code=403, detail="Editors cannot review their own submissions.")
+    now = utcnow()
+    mcq.reviewer = reviewer.full_name
+    mcq.reviewed_at = now
+    mcq.publication_status = "published" if payload.approved else "draft"
+    mcq.status = McqStatus.PUBLISHED if payload.approved else McqStatus.DRAFT
+    mcq.published_at = now if payload.approved else None
+    mcq.updated_by = reviewer.id
+    _save_mcq_version(db, mcq, reviewer)
+    db.commit()
+    log_audit(
+        db,
+        action="mcq_approved" if payload.approved else "mcq_rejected",
+        actor=reviewer,
+        target_type="mcq",
+        target_id=mcq.id,
+        details={"notes": payload.notes or ""},
+    )
+    return _serialize_mcq(mcq, _cat_map(db), set())
+
+
+@router.get("/governance/reports")
+def list_mcq_reports(
+    status_filter: str = Query(default="open", pattern="^(open|resolved|dismissed|all)$"),
+    db: Session = Depends(get_db),
+    _editor: User = Depends(require_editor_or_admin),
+) -> list[dict]:
+    statement = select(MCQReport).order_by(desc(MCQReport.created_at)).limit(200)
+    if status_filter != "all":
+        statement = statement.where(MCQReport.status == status_filter)
+    rows = db.scalars(statement).all()
+    return [
+        {
+            "id": row.id,
+            "mcq_id": row.mcq_id,
+            "reported_by": row.reported_by,
+            "reason": row.reason,
+            "details": row.details,
+            "status": row.status,
+            "resolution": row.resolution,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+        for row in rows
+    ]
+
+
+@router.patch("/governance/reports/{report_id}")
+def resolve_mcq_report(
+    report_id: str,
+    payload: MCQReportResolution,
+    db: Session = Depends(get_db),
+    reviewer: User = Depends(require_editor_or_admin),
+) -> dict:
+    report = db.get(MCQReport, report_id)
+    if not report:
+        raise HTTPException(status_code=404, detail="MCQ report not found.")
+    if report.status != "open":
+        raise HTTPException(status_code=409, detail="This report is already closed.")
+    report.status = payload.status
+    report.resolution = payload.resolution.strip()
+    report.resolved_by = reviewer.id
+    report.resolved_at = utcnow()
+    db.commit()
+    return {"id": report.id, "status": report.status, "resolved_at": report.resolved_at.isoformat()}
 
 
 @router.post("/remove-duplicates")
@@ -366,6 +698,10 @@ def create_mcq(
     cat = db.scalar(select(Category).where(Category.id == payload.category_id))
     if not cat:
         raise HTTPException(status_code=404, detail="Category not found.")
+    if payload.topic_id is not None:
+        topic = db.get(Topic, payload.topic_id)
+        if not topic or topic.category_id != payload.category_id:
+            raise HTTPException(status_code=400, detail="Topic must belong to the selected subject.")
     if payload.correct_option not in payload.options:
         raise HTTPException(
             status_code=400,
@@ -399,6 +735,13 @@ def create_mcq(
                 },
             )
 
+    publication_status = (
+        "pending"
+        if editor.role != UserRole.SUPER_ADMIN
+        else payload.publication_status
+        or ("published" if payload.status == McqStatus.PUBLISHED else "draft")
+    )
+    now = utcnow()
     mcq = MCQ(
         category_id=payload.category_id,
         question_text=payload.question_text.strip(),
@@ -409,12 +752,32 @@ def create_mcq(
         explanation=payload.explanation.strip(),
         reference=(payload.reference or "").strip() or None,
         difficulty=payload.difficulty,
-        status=payload.status,
+        status=McqStatus.PUBLISHED if publication_status == "published" else McqStatus.DRAFT,
         tags=payload.tags or [],
+        option_a_explanation=payload.option_a_explanation,
+        option_b_explanation=payload.option_b_explanation,
+        option_c_explanation=payload.option_c_explanation,
+        option_d_explanation=payload.option_d_explanation,
+        option_e_explanation=payload.option_e_explanation,
+        subtopic=(payload.subtopic or "").strip() or None,
+        topic_id=payload.topic_id,
+        reference_book=(payload.reference_book or "").strip() or None,
+        book_edition=(payload.book_edition or "").strip() or None,
+        chapter_page=(payload.chapter_page or "").strip() or None,
+        exam_source=(payload.exam_source or "").strip() or None,
+        exam_year=payload.exam_year,
+        author=(payload.author or editor.full_name).strip() or None,
+        reviewer=editor.full_name if publication_status == "published" else None,
+        publication_status=publication_status,
+        submitted_at=now if publication_status == "pending" else None,
+        reviewed_at=now if publication_status == "published" else None,
+        published_at=now if publication_status == "published" else None,
         created_by=editor.id,
         updated_by=editor.id,
     )
     db.add(mcq)
+    db.flush()
+    _save_mcq_version(db, mcq, editor)
     db.commit()
     db.refresh(mcq)
     log_audit(
@@ -439,6 +802,16 @@ def update_mcq(
     if not mcq:
         raise HTTPException(status_code=404, detail="MCQ not found.")
 
+    target_topic_id = (
+        payload.topic_id if "topic_id" in payload.model_fields_set else mcq.topic_id
+    )
+    if target_topic_id is not None:
+        topic = db.get(Topic, target_topic_id)
+        target_category_id = payload.category_id or mcq.category_id
+        if not topic or topic.category_id != target_category_id:
+            raise HTTPException(status_code=400, detail="Topic must belong to the selected subject.")
+
+    _save_mcq_version(db, mcq, editor)
     if payload.category_id is not None:
         if not db.scalar(select(Category).where(Category.id == payload.category_id)):
             raise HTTPException(status_code=404, detail="Category not found.")
@@ -449,6 +822,24 @@ def update_mcq(
         mcq.question_image_url = payload.question_image_url
     if "explanation_image_url" in payload.model_fields_set:
         mcq.explanation_image_url = payload.explanation_image_url
+    for field in (
+        "option_a_explanation",
+        "option_b_explanation",
+        "option_c_explanation",
+        "option_d_explanation",
+        "option_e_explanation",
+        "subtopic",
+        "topic_id",
+        "reference_book",
+        "book_edition",
+        "chapter_page",
+        "exam_source",
+        "exam_year",
+        "author",
+    ):
+        if field in payload.model_fields_set:
+            value = getattr(payload, field)
+            setattr(mcq, field, value.strip() or None if isinstance(value, str) else value)
     if payload.options is not None:
         cleaned = {k.strip().upper(): (v or "").strip() for k, v in payload.options.items() if (v or "").strip()}
         if len(cleaned) < 2:
@@ -467,10 +858,33 @@ def update_mcq(
         mcq.reference = payload.reference.strip() or None
     if payload.difficulty is not None:
         mcq.difficulty = payload.difficulty
-    if payload.status is not None:
+    if payload.status is not None and editor.role == UserRole.SUPER_ADMIN:
         mcq.status = payload.status
     if payload.tags is not None:
         mcq.tags = payload.tags
+    if editor.role == UserRole.SUPER_ADMIN:
+        if payload.publication_status is not None:
+            mcq.publication_status = payload.publication_status
+            mcq.status = (
+                McqStatus.PUBLISHED
+                if payload.publication_status == "published"
+                else McqStatus.DRAFT
+            )
+            if payload.publication_status == "published":
+                mcq.published_at = utcnow()
+                mcq.reviewed_at = mcq.published_at
+                mcq.reviewer = editor.full_name
+            else:
+                mcq.published_at = None
+                mcq.reviewed_at = None
+                mcq.reviewer = None
+    else:
+        mcq.publication_status = "pending"
+        mcq.status = McqStatus.DRAFT
+        mcq.submitted_at = utcnow()
+        mcq.reviewed_at = None
+        mcq.published_at = None
+        mcq.reviewer = None
     mcq.updated_by = editor.id
 
     db.commit()
