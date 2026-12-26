@@ -1183,7 +1183,8 @@ table.data-table {
 }
 @media (max-width: 1050px) {
   .auth-shell {
-    grid-template-rows: auto 1fr !important;
+    grid-template-rows: auto auto !important;
+    align-content: start !important;
   }
   .auth-shell > :first-child {
     min-height: 0 !important;
@@ -1193,5 +1194,11 @@ table.data-table {
   .auth-shell > :first-child ul,
   .auth-shell > :first-child p {
     display: none !important;
+  }
+  .auth-shell > :nth-child(2) {
+    min-height: 0 !important;
+    height: auto !important;
+    justify-content: flex-start !important;
+    padding-top: 20px !important;
   }
 }
