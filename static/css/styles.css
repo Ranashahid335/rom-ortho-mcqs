@@ -1176,10 +1176,10 @@ table.data-table {
     margin: 0 !important;
   }
 }
-html {
-  font-size: 20px !important;
-}
-body {
-  font-size: 1rem !important;
+
+@media (max-width: 1024px) {
+  body {
+    zoom: 1.45;
+  }
 }
 
