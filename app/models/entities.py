@@ -100,6 +100,9 @@ class MCQ(Base):
     correct_option: Mapped[str] = mapped_column(String(4), nullable=False)  # "A", "B", "C", "D", or "E"
     explanation: Mapped[str] = mapped_column(Text, default="", nullable=False)
     reference: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    question_image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    explanation_image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
     difficulty: Mapped[DifficultyLevel] = mapped_column(
         Enum(DifficultyLevel, name="difficulty_level", native_enum=False, length=16),
         default=DifficultyLevel.MEDIUM,
