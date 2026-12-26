@@ -1182,11 +1182,16 @@ table.data-table {
   }
 }
 @media (max-width: 1050px) {
-  .auth-brand-panel, .auth-left, .brand-panel {
-    min-height: auto !important;
+  .auth-shell {
+    grid-template-rows: auto 1fr !important;
+  }
+  .auth-shell > :first-child {
+    min-height: 0 !important;
+    height: auto !important;
     padding: 16px !important;
   }
-  .auth-brand-panel ul, .auth-brand-panel .feature-list, .auth-brand-panel p {
+  .auth-shell > :first-child ul,
+  .auth-shell > :first-child p {
     display: none !important;
   }
 }
