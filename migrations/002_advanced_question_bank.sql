@@ -62,7 +62,7 @@ CREATE INDEX IF NOT EXISTS ix_mcqs_metadata_status_date
 
 CREATE INDEX IF NOT EXISTS ix_mcqs_search_gin ON mcqs USING GIN (
     to_tsvector(
-        'english',
+        'english'::regconfig,
         concat_ws(
             ' ',
             question_text,

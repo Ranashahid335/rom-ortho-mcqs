@@ -9,7 +9,7 @@ from typing import Optional
 import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import Text, desc, func, or_, select
+from sqlalchemy import Text, desc, func, literal_column, or_, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -267,7 +267,7 @@ def list_mcqs(
                 func.coalesce(MCQ.option_e_explanation, ""),
             )
             stmt = stmt.where(
-                func.to_tsvector("english", searchable).op("@@")(
+                func.to_tsvector(literal_column("'english'::regconfig"), searchable).op("@@")(
                     func.websearch_to_tsquery("english", search.strip())
                 )
             )
