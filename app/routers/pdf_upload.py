@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
+import re
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy import desc, select
@@ -11,7 +13,17 @@ from starlette.concurrency import run_in_threadpool
 
 from app.config import get_settings
 from app.database import get_db
-from app.models.entities import Category, MCQ, PdfUpload, User
+from app.models.entities import (
+    Category,
+    MCQ,
+    MCQVersion,
+    McqStatus,
+    PdfUpload,
+    Topic,
+    User,
+    UserRole,
+    utcnow,
+)
 from app.schemas.dto import PdfBulkImportRequest
 from app.services.mcq_parser import parse_mcqs_from_text, question_numbers_from_text
 from app.services.image_storage import upload_image_to_supabase
@@ -112,6 +124,25 @@ async def extract_pdf_mcqs(
             item["is_duplicate"] = bool(stem and (stem in existing_stems or stem in batch_stems))
             if stem:
                 batch_stems.add(stem)
+            source_text = f"{filename} {item['question_text']}"
+            year_match = re.search(r"\b(19\d{2}|20\d{2}|21\d{2})\b", source_text)
+            item["exam_source"] = filename.rsplit(".", 1)[0][:160]
+            item["exam_year"] = int(year_match.group(1)) if year_match else None
+            item["reference_book"] = None
+            item["book_edition"] = None
+            item["chapter_page"] = None
+            item["author"] = None
+            item["reviewer"] = None
+            warnings = []
+            if not item["answer_detected"]:
+                warnings.append("Correct answer was not detected; verify before import.")
+            if len(item["options"]) < 4:
+                warnings.append(f"Only {len(item['options'])} answer options were detected.")
+            if not item["explanation"]:
+                warnings.append("No explanation was detected.")
+            if not item["exam_year"]:
+                warnings.append("Exam year was not detected from the filename or question.")
+            item["validation_warnings"] = warnings
 
         question_pages: dict[int, deque[int]] = defaultdict(deque)
         for page_number, page_text in enumerate(extraction.page_texts, start=1):
@@ -207,6 +238,7 @@ def import_staged_mcqs(
         raise HTTPException(status_code=400, detail="No MCQs selected for import.")
 
     valid_cat_ids = set(db.scalars(select(Category.id)).all())
+    editor_is_admin = editor.role == UserRole.SUPER_ADMIN
     existing_stems = {
         stem
         for question_text in db.scalars(select(MCQ.question_text)).all()
@@ -230,6 +262,10 @@ def import_staged_mcqs(
             continue
         if item.category_id not in valid_cat_ids:
             continue
+        if item.topic_id is not None:
+            topic = db.get(Topic, item.topic_id)
+            if not topic or topic.category_id != item.category_id:
+                continue
         cleaned_opts = {
             k.strip().upper(): (v or "").strip()
             for k, v in item.options.items()
@@ -241,9 +277,12 @@ def import_staged_mcqs(
         if correct not in cleaned_opts:
             correct = next(iter(cleaned_opts.keys()))
 
-        db.add(
-            MCQ(
+        publication_status = (
+            "published" if editor_is_admin and item.status.value == "published" else "pending"
+        )
+        mcq = MCQ(
                 category_id=item.category_id,
+                topic_id=item.topic_id,
                 question_text=item.question_text.strip(),
                 options=cleaned_opts,
                 correct_option=correct,
@@ -252,11 +291,47 @@ def import_staged_mcqs(
                 question_image_url=item.question_image_url,
                 explanation_image_url=item.explanation_image_url,
                 difficulty=item.difficulty,
-                status=item.status,
+                status=McqStatus.PUBLISHED if publication_status == "published" else McqStatus.DRAFT,
                 tags=["pdf-import"],
+                option_a_explanation=item.option_a_explanation,
+                option_b_explanation=item.option_b_explanation,
+                option_c_explanation=item.option_c_explanation,
+                option_d_explanation=item.option_d_explanation,
+                option_e_explanation=item.option_e_explanation,
+                subtopic=item.subtopic,
+                reference_book=item.reference_book,
+                book_edition=item.book_edition,
+                chapter_page=item.chapter_page,
+                exam_source=item.exam_source,
+                exam_year=item.exam_year,
+                author=item.author or editor.full_name,
+                reviewer=editor.full_name if publication_status == "published" else None,
+                publication_status=publication_status,
+                submitted_at=utcnow() if publication_status == "pending" else None,
+                reviewed_at=utcnow() if publication_status == "published" else None,
+                published_at=utcnow() if publication_status == "published" else None,
                 source_pdf_id=upload.id,
                 created_by=editor.id,
                 updated_by=editor.id,
+            )
+        db.add(mcq)
+        db.flush()
+        db.add(
+            MCQVersion(
+                mcq_id=mcq.id,
+                version_number=1,
+                snapshot={
+                    column.name: (
+                        getattr(mcq, column.name).value
+                        if hasattr(getattr(mcq, column.name), "value")
+                        else getattr(mcq, column.name).isoformat()
+                        if isinstance(getattr(mcq, column.name), datetime)
+                        else getattr(mcq, column.name)
+                    )
+                    for column in MCQ.__table__.columns
+                    if column.name not in {"id", "created_at", "updated_at"}
+                },
+                changed_by=editor.id,
             )
         )
         imported += 1

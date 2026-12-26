@@ -66,6 +66,34 @@ class CategoryUpdate(BaseModel):
     description: Optional[str] = None
 
 
+class CategoryCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    short_code: str = Field(..., min_length=2, max_length=12)
+    description: str = Field(default="", max_length=4000)
+
+
+class TopicCreate(BaseModel):
+    category_id: int
+    name: str = Field(..., min_length=2, max_length=160)
+    description: str = Field(default="", max_length=4000)
+    parent_id: Optional[int] = None
+
+
+class MCQReportCreate(BaseModel):
+    reason: str = Field(..., pattern="^(incorrect_answer|unclear|duplicate|outdated|other)$")
+    details: Optional[str] = Field(default=None, max_length=2000)
+
+
+class MCQReportResolution(BaseModel):
+    status: str = Field(..., pattern="^(resolved|dismissed)$")
+    resolution: str = Field(..., min_length=2, max_length=2000)
+
+
+class MCQReviewRequest(BaseModel):
+    approved: bool
+    notes: Optional[str] = Field(default=None, max_length=2000)
+
+
 class CategoryOut(BaseModel):
     id: int
     name: str
@@ -89,6 +117,23 @@ class McqBase(BaseModel):
     reference: Optional[str] = Field(default=None, max_length=255)
     question_image_url: Optional[str] = None
     explanation_image_url: Optional[str] = None
+    option_a_explanation: Optional[str] = None
+    option_b_explanation: Optional[str] = None
+    option_c_explanation: Optional[str] = None
+    option_d_explanation: Optional[str] = None
+    option_e_explanation: Optional[str] = None
+    subtopic: Optional[str] = Field(default=None, max_length=160)
+    topic_id: Optional[int] = None
+    reference_book: Optional[str] = Field(default=None, max_length=255)
+    book_edition: Optional[str] = Field(default=None, max_length=80)
+    chapter_page: Optional[str] = Field(default=None, max_length=120)
+    exam_source: Optional[str] = Field(default=None, max_length=160)
+    exam_year: Optional[int] = Field(default=None, ge=1900, le=2200)
+    author: Optional[str] = Field(default=None, max_length=160)
+    reviewer: Optional[str] = Field(default=None, max_length=160)
+    publication_status: Optional[str] = Field(
+        default=None, pattern="^(draft|pending|published)$"
+    )
 
     difficulty: DifficultyLevel = DifficultyLevel.MEDIUM
     status: McqStatus = McqStatus.PUBLISHED
@@ -124,6 +169,23 @@ class McqUpdate(BaseModel):
     reference: Optional[str] = None
     question_image_url: Optional[str] = None
     explanation_image_url: Optional[str] = None
+    option_a_explanation: Optional[str] = None
+    option_b_explanation: Optional[str] = None
+    option_c_explanation: Optional[str] = None
+    option_d_explanation: Optional[str] = None
+    option_e_explanation: Optional[str] = None
+    subtopic: Optional[str] = Field(default=None, max_length=160)
+    topic_id: Optional[int] = None
+    reference_book: Optional[str] = Field(default=None, max_length=255)
+    book_edition: Optional[str] = Field(default=None, max_length=80)
+    chapter_page: Optional[str] = Field(default=None, max_length=120)
+    exam_source: Optional[str] = Field(default=None, max_length=160)
+    exam_year: Optional[int] = Field(default=None, ge=1900, le=2200)
+    author: Optional[str] = Field(default=None, max_length=160)
+    reviewer: Optional[str] = Field(default=None, max_length=160)
+    publication_status: Optional[str] = Field(
+        default=None, pattern="^(draft|pending|published)$"
+    )
 
     difficulty: Optional[DifficultyLevel] = None
     status: Optional[McqStatus] = None
@@ -175,6 +237,7 @@ class ExamSubmitRequest(BaseModel):
 
 class PdfImportItem(BaseModel):
     category_id: int
+    topic_id: Optional[int] = None
     question_text: str = Field(..., min_length=8)
     options: Dict[str, str]
     correct_option: str = "A"
@@ -182,6 +245,19 @@ class PdfImportItem(BaseModel):
     reference: Optional[str] = None
     question_image_url: Optional[str] = None
     explanation_image_url: Optional[str] = None
+    option_a_explanation: Optional[str] = None
+    option_b_explanation: Optional[str] = None
+    option_c_explanation: Optional[str] = None
+    option_d_explanation: Optional[str] = None
+    option_e_explanation: Optional[str] = None
+    subtopic: Optional[str] = Field(default=None, max_length=160)
+    reference_book: Optional[str] = Field(default=None, max_length=255)
+    book_edition: Optional[str] = Field(default=None, max_length=80)
+    chapter_page: Optional[str] = Field(default=None, max_length=120)
+    exam_source: Optional[str] = Field(default=None, max_length=160)
+    exam_year: Optional[int] = Field(default=None, ge=1900, le=2200)
+    author: Optional[str] = Field(default=None, max_length=160)
+    reviewer: Optional[str] = Field(default=None, max_length=160)
 
     difficulty: DifficultyLevel = DifficultyLevel.MEDIUM
     status: McqStatus = McqStatus.PUBLISHED

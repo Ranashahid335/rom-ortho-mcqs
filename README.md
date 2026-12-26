@@ -1,17 +1,17 @@
 # ROM – RANA'S Ortho MCQs
 
-A full-stack **Python FastAPI** orthopaedic surgery MCQ web application connected directly to **PostgreSQL / Supabase** via `DATABASE_URL` (**no SQLite**), complete with **RBAC**, **15 orthopaedic categories**, **Practice & Timed Mock Exam modes**, **hybrid PDF + OCR MCQ extraction** (`pypdf` + `tesseract-ocr` + `poppler-utils`), **Dockerfile**, **Render Blueprint**, and **PWA manifest + service worker** ready to wrap into an **Android APK**.
+A full-stack **Python FastAPI** orthopaedic surgery MCQ web application connected directly to **PostgreSQL / Supabase** via `DATABASE_URL` (**no SQLite**), complete with **RBAC**, **16 orthopaedic categories**, **Practice & Timed Mock Exam modes**, **hybrid PDF + OCR MCQ extraction** (`pypdf` + `tesseract-ocr` + `poppler-utils`), **Dockerfile**, **Render Blueprint**, and **PWA manifest + service worker** ready to wrap into an **Android APK**.
 
 ---
 
 ## Features
 
-- **PostgreSQL / Supabase Native**: Connects exclusively via `DATABASE_URL` using SQLAlchemy 2.0 + `psycopg2-binary`. Explicitly rejects SQLite URLs. Auto-creates tables and idempotently seeds 15 categories + 30 high-yield starter MCQs on startup.
+- **PostgreSQL / Supabase Native**: Connects exclusively via `DATABASE_URL` using SQLAlchemy 2.0 + `psycopg2-binary`. Explicitly rejects SQLite URLs. Auto-creates tables and idempotently seeds 16 categories + 30 high-yield starter MCQs on startup.
 - **Role-Based Access Control (RBAC)**:
   - **Super Admin (`super_admin`)**: Full system control — manage user accounts and roles, activate/disable users, edit categories, manage all MCQs, upload PDFs, view audit logs.
   - **Authorized Editor (`authorized_editor`)**: Create/edit/delete MCQs, export CSV, upload PDFs and run `pypdf` + `tesseract-ocr` extraction, review and bulk-import parsed MCQs.
-  - **Reader (`reader`)**: Browse 15 orthopaedic categories, take Practice Mode sessions (instant grading, explanations, bookmarks, missed-question review), take timed Mock Exams, and track personal analytics & exam history.
-- **15 Orthopaedic Categories**:
+  - **Reader (`reader`)**: Browse 16 orthopaedic categories, take Practice Mode sessions (instant grading, explanations, bookmarks, missed-question review), take timed Mock Exams, and track personal analytics & exam history.
+- **16 Orthopaedic Categories**:
   1. Basic Science & Biomechanics (`BSC`)
   2. Upper Limb & Shoulder (`SHL`)
   3. Hand & Wrist (`HND`)
@@ -27,10 +27,14 @@ A full-stack **Python FastAPI** orthopaedic surgery MCQ web application connecte
   13. Infections, Bone & Joint Sepsis (`INF`)
   14. Metabolic Bone Disease & Rheumatology (`MET`)
   15. Imaging, Physical Exam & Rehab (`IMG`)
+  16. General Orthopaedics (`GEN`)
+- Admins can add further subjects, topics, and subtopics without removing existing categories.
+- The Advanced Question Bank includes per-option rationales, reference and exam metadata,
+  publication review, version history, student reports, and combined full-text filters.
 - **Hybrid PDF + OCR Extractor**:
   - Uses `pypdf` first for fast, accurate text extraction on digital PDFs.
   - Automatically falls back to `pdf2image` (`poppler-utils`) + `pytesseract` (`tesseract-ocr`) on scanned/image-only pages (or on every page when **Force OCR** is checked).
-  - Parses numbered stems, options A–E, inline answers, trailing Answer Keys, and explanations, and auto-suggests the right orthopaedic category out of the 15.
+  - Parses numbered stems, options A–E, inline answers, trailing Answer Keys, and explanations, and auto-suggests the right orthopaedic category out of the 16.
 - **PWA & Android APK Ready**:
   - Root-scoped `/manifest.json` and `/sw.js` with `Service-Worker-Allowed: /`.
   - Generated PNG icons (`96`, `192`, `512`, `maskable-512`, `apple-touch-icon-180`).
@@ -121,3 +125,12 @@ The exam builder supports practice, timed, full mock, subject/topic,
 incorrect-answer, bookmarked, random, image-based, and clinical-case sessions.
 Formal exam answers remain hidden until submission; attempts store a snapshot
 of each question and randomized option order for stable post-exam review.
+
+## R2 Advanced Question Bank
+
+Before deploying R2 against an existing PostgreSQL/Supabase database, run
+[`migrations/002_advanced_question_bank.sql`](migrations/002_advanced_question_bank.sql)
+in the Supabase SQL Editor. It is additive and safe to rerun: it creates topic,
+version, and report tables; adds nullable MCQ metadata and publication audit
+columns; and inserts only the missing General Orthopaedics category. Existing
+categories, questions, examination attempts, and image URLs are retained.

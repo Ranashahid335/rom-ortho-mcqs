@@ -86,6 +86,37 @@ class Category(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     mcqs: Mapped[list["MCQ"]] = relationship(back_populates="category")
+    topics: Mapped[list["Topic"]] = relationship(back_populates="category")
+
+
+class Topic(Base):
+    __tablename__ = "topics"
+    __table_args__ = (
+        UniqueConstraint("category_id", "parent_id", "name", name="uq_topic_parent_name"),
+        Index("ix_topics_category_parent", "category_id", "parent_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    category_id: Mapped[int] = mapped_column(
+        ForeignKey("categories.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    parent_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("topics.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_by: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    category: Mapped["Category"] = relationship(back_populates="topics")
+    parent: Mapped[Optional["Topic"]] = relationship(
+        remote_side="Topic.id", back_populates="children"
+    )
+    children: Mapped[list["Topic"]] = relationship(back_populates="parent")
 
 
 class MCQ(Base):
@@ -103,6 +134,26 @@ class MCQ(Base):
     reference: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     question_image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     explanation_image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    option_a_explanation: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    option_b_explanation: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    option_c_explanation: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    option_d_explanation: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    option_e_explanation: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    subtopic: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    topic_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("topics.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    reference_book: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    book_edition: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    chapter_page: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    exam_source: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    exam_year: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    author: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    reviewer: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    publication_status: Mapped[Optional[str]] = mapped_column(String(16), nullable=True, index=True)
+    submitted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     difficulty: Mapped[DifficultyLevel] = mapped_column(
         Enum(DifficultyLevel, name="difficulty_level", native_enum=False, length=16),
@@ -132,6 +183,52 @@ class MCQ(Base):
     category: Mapped["Category"] = relationship(back_populates="mcqs")
     creator: Mapped[Optional["User"]] = relationship(back_populates="mcqs_created", foreign_keys=[created_by])
     source_pdf: Mapped[Optional["PdfUpload"]] = relationship(back_populates="imported_mcqs")
+    topic: Mapped[Optional["Topic"]] = relationship()
+
+
+class MCQVersion(Base):
+    __tablename__ = "mcq_versions"
+    __table_args__ = (
+        UniqueConstraint("mcq_id", "version_number", name="uq_mcq_version_number"),
+        Index("ix_mcq_versions_mcq_created", "mcq_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    mcq_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("mcqs.id", ondelete="CASCADE"), nullable=False
+    )
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    changed_by: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
+class MCQReport(Base):
+    __tablename__ = "mcq_reports"
+    __table_args__ = (Index("ix_mcq_reports_status_created", "status", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    mcq_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("mcqs.id", ondelete="CASCADE"), nullable=False
+    )
+    reported_by: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    reason: Mapped[str] = mapped_column(String(48), nullable=False)
+    details: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="open", nullable=False)
+    resolved_by: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    resolution: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class PdfUpload(Base):

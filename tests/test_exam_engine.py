@@ -56,6 +56,7 @@ class ExaminationEngineTests(unittest.TestCase):
                         status=McqStatus.PUBLISHED,
                         tags=["trauma", "clinical-case"],
                         question_image_url="https://images.example.test/xray.png",
+                        option_a_explanation="The stem supports the first choice.",
                     ),
                     MCQ(
                         id="q2",
@@ -120,6 +121,7 @@ class ExaminationEngineTests(unittest.TestCase):
         data = started.json()
         self.assertEqual(data["title"], "Trauma Board Review")
         self.assertNotIn("correct_option", data["questions"][0])
+        self.assertNotIn("option_explanations", data["questions"][0])
         self.assertEqual(set(data["questions"][0]["option_order"]), set(data["questions"][0]["options"]))
 
         questions = data["questions"]
@@ -155,6 +157,7 @@ class ExaminationEngineTests(unittest.TestCase):
         self.assertLess(result["time_spent_seconds"], 36000)
         self.assertEqual(len(result["subject_breakdown"]), 1)
         self.assertTrue(result["review"][0]["question_text"])
+        self.assertIn("A", result["review"][0]["option_explanations"])
 
         repeated = self.client.post(
             f"/api/exams/{data['attempt_id']}/submit",
@@ -178,6 +181,7 @@ class ExaminationEngineTests(unittest.TestCase):
         self.assertEqual(feedback.status_code, 200, feedback.text)
         self.assertIn("correct_option", feedback.json())
         self.assertIn("is_correct", feedback.json())
+        self.assertIn("option_explanations", feedback.json())
 
         image_exam = self.client.post(
             "/api/exams/start",

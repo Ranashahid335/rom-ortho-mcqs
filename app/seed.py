@@ -1,4 +1,4 @@
-"""Idempotent seed data for the 15 orthopaedic categories, starter MCQs, and optional Super Admin."""
+"""Idempotent seed data for orthopaedic categories, starter MCQs, and optional Super Admin."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from app.utils.security import hash_password
 
 logger = logging.getLogger("rom.seed")
 
-# Exactly 15 Orthopaedic Categories
+# Fifteen foundational categories; R2 also adds General Orthopaedics.
 ORTHO_CATEGORIES = [
     {
         "name": "Basic Science & Biomechanics",
@@ -106,6 +106,21 @@ ORTHO_CATEGORIES = [
         "short_code": "IMG",
         "description": "Special orthopaedic clinical tests, MRI/CT/radiographic angles, EMG/NCS, gait analysis, and orthotics.",
     },
+]
+
+# R2 core specialty coverage maps to existing categories wherever possible.
+# This only inserts a category if no equivalent existing category is present.
+CORE_SPECIALTIES = [
+    ("Trauma", "orthopaedic-trauma-fractures", "TRM", "Trauma and fracture care."),
+    ("Paediatric Orthopaedics", "paediatric-orthopaedics", "PED", "Orthopaedics for children and adolescents."),
+    ("Spine", "spine-spinal-disorders", "SPN", "Spinal disorders and surgery."),
+    ("Arthroplasty", "arthroplasty-joint-reconstruction", "ARP", "Joint replacement and reconstruction."),
+    ("Sports Medicine", "sports-medicine-arthroscopy", "SPT", "Sports injuries and arthroscopy."),
+    ("Musculoskeletal Oncology", "orthopaedic-oncology-tumors", "ONC", "Musculoskeletal tumors and oncology."),
+    ("Hand Surgery", "hand-wrist", "HND", "Hand and wrist surgery."),
+    ("Foot and Ankle", "foot-ankle", "FNA", "Foot and ankle surgery."),
+    ("Basic Sciences", "basic-science-biomechanics", "BSC", "Orthopaedic basic science and biomechanics."),
+    ("General Orthopaedics", "general-orthopaedics", "GEN", "Cross-specialty orthopaedic practice."),
 ]
 
 # 30 high-yield starter MCQs (2 per category)
@@ -549,7 +564,7 @@ STARTER_MCQS = [
 
 
 def seed_database(db: Session, seed_mcqs: bool = True) -> dict:
-    """Idempotently seed 15 orthopaedic categories, optional starter MCQs, and optional env Super Admin."""
+    """Idempotently seed categories, optional starter MCQs, and optional env Super Admin."""
     settings = get_settings()
     summary = {"categories_added": 0, "mcqs_added": 0, "super_admin_created": False}
 
@@ -567,6 +582,48 @@ def seed_database(db: Session, seed_mcqs: bool = True) -> dict:
             db.flush()
             existing_cats[cat.slug] = cat
             summary["categories_added"] += 1
+
+    existing_names = {
+        category.name.casefold(): category
+        for category in db.scalars(select(Category)).all()
+    }
+    next_order = (db.scalar(select(func.max(Category.display_order))) or 0) + 1
+    for name, slug, short_code, description in CORE_SPECIALTIES:
+        equivalent_slug = {
+            "Trauma": "orthopaedic-trauma-fractures",
+            "Paediatric Orthopaedics": "paediatric-orthopaedics",
+            "Spine": "spine-spinal-disorders",
+            "Arthroplasty": "arthroplasty-joint-reconstruction",
+            "Sports Medicine": "sports-medicine-arthroscopy",
+            "Musculoskeletal Oncology": "orthopaedic-oncology-tumors",
+            "Hand Surgery": "hand-wrist",
+            "Foot and Ankle": "foot-ankle",
+            "Basic Sciences": "basic-science-biomechanics",
+            "General Orthopaedics": "general-orthopaedics",
+        }[name]
+        if slug in existing_cats or name.casefold() in existing_names:
+            continue
+        category = db.scalar(
+            select(Category).where(
+                (Category.slug == equivalent_slug)
+                | Category.name.ilike(name)
+                | (Category.short_code == short_code)
+            )
+        )
+        if category:
+            continue
+        category = Category(
+            name=name,
+            slug=slug,
+            short_code=short_code,
+            description=description,
+            display_order=next_order,
+        )
+        next_order += 1
+        db.add(category)
+        db.flush()
+        existing_cats[slug] = category
+        summary["categories_added"] += 1
 
     # Only seed starter MCQs when the bank is completely empty so user deletions stick
     if seed_mcqs:
