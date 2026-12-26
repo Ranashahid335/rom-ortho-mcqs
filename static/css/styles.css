@@ -1182,11 +1182,17 @@ table.data-table {
   }
 }
 @media (max-width: 1050px) {
+  .auth-screen, .auth-wrap, .auth-page {
+    min-height: 100% !important;
+    height: auto !important;
+    padding: 0 !important;
+  }
   .auth-shell {
-    grid-template-rows: auto 1fr !important;
+    grid-template-rows: auto auto !important;
     align-content: start !important;
     background: #f4f6f9 !important;
-    min-height: 100vh !important;
+    min-height: 100% !important;
+    height: auto !important;
   }
   .auth-shell > :first-child {
     min-height: 0 !important;
