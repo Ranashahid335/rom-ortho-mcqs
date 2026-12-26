@@ -1181,3 +1181,12 @@ table.data-table {
     zoom: 2.2 !important;
   }
 }
+@media (max-width: 1050px) {
+  .auth-brand-panel, .auth-left, .brand-panel {
+    min-height: auto !important;
+    padding: 16px !important;
+  }
+  .auth-brand-panel ul, .auth-brand-panel .feature-list, .auth-brand-panel p {
+    display: none !important;
+  }
+}
