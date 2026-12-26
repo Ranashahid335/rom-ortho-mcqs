@@ -1176,3 +1176,8 @@ table.data-table {
     margin: 0 !important;
   }
 }
+@media (display-mode: standalone) and (max-width: 1050px) {
+  html {
+    zoom: 2.2 !important;
+  }
+}
