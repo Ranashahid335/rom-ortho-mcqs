@@ -69,6 +69,54 @@
       .replace(/'/g, "&#39;");
   }
 
+  function clinicalImage(url, label, zoom = true) {
+    if (!url || !/^https?:\/\//i.test(url)) return "";
+    return `<figure class="clinical-image-wrap"><img class="clinical-image" src="${esc(url)}" alt="${esc(label)}" ${zoom ? "data-image-zoom" : ""} /></figure>`;
+  }
+
+  function imageControl(field, label, url) {
+    return `
+      <div class="field image-control" data-image-control="${field}" data-image-url="${esc(url || "")}">
+        <label>${label}</label>
+        <input type="file" accept="image/png,image/jpeg,image/webp" data-image-input />
+        <div class="image-control-preview">
+          ${url ? `${clinicalImage(url, label, false)}<button type="button" class="btn btn-secondary btn-sm" data-image-remove>Remove image</button>` : ""}
+        </div>
+      </div>`;
+  }
+
+  function bindImageControls(root) {
+    $$("[data-image-input]", root).forEach((input) =>
+      input.addEventListener("change", async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        const control = input.closest("[data-image-control]");
+        const formData = new FormData();
+        formData.append("file", file);
+        input.disabled = true;
+        try {
+          const result = await api("/api/mcqs/upload-image", { method: "POST", body: formData });
+          control.dataset.imageUrl = result.url;
+          $(".image-control-preview", control).innerHTML =
+            `${clinicalImage(result.url, $("label", control).textContent, false)}<button type="button" class="btn btn-secondary btn-sm" data-image-remove>Remove image</button>`;
+          toast("Image uploaded.", "success");
+        } catch (err) {
+          toast(err.message, "error");
+        } finally {
+          input.disabled = false;
+          input.value = "";
+        }
+      })
+    );
+    $$("[data-image-remove]", root).forEach((button) =>
+      button.addEventListener("click", () => {
+        const control = button.closest("[data-image-control]");
+        control.dataset.imageUrl = "";
+        $(".image-control-preview", control).innerHTML = "";
+      })
+    );
+  }
+
   function isEditorOrAdmin() {
     return state.user && (state.user.role === "super_admin" || state.user.role === "authorized_editor");
   }
@@ -641,6 +689,7 @@
           </div>
 
           <div class="q-stem">${esc(q.question_text)}</div>
+          ${clinicalImage(q.question_image_url, "Question image: X-ray or clinical photo")}
 
           <div class="options-list">
             ${optKeys
@@ -665,6 +714,7 @@
             <div class="explanation-box">
               <strong>${ans.is_correct ? "✓ Correct" : `✗ Incorrect — Correct Answer: ${esc(q.correct_option)}`}</strong>
               <div>${esc(q.explanation || "No additional explanation provided for this question.")}</div>
+              ${clinicalImage(q.explanation_image_url, "Explanation image")}
               ${q.reference ? `<div class="explanation-ref">Reference: ${esc(q.reference)}</div>` : ""}
             </div>`
               : ""
@@ -885,6 +935,7 @@
           </div>
 
           <div class="q-stem">${esc(q.question_text)}</div>
+          ${clinicalImage(q.question_image_url, "Question image: X-ray or clinical photo")}
 
           <div class="options-list">
             ${optKeys
@@ -1053,6 +1104,7 @@
               <span class="muted" style="font-size:12.5px;">Your answer: <strong>${esc(item.selected_option || "—")}</strong> · Correct: <strong>${esc(item.correct_option)}</strong></span>
             </div>
             <div class="mcq-item-stem">${esc(item.question_text)}</div>
+            ${clinicalImage(item.question_image_url, "Question image: X-ray or clinical photo")}
             <div class="mcq-mini-opts">
               ${Object.keys(item.options || {})
                 .sort()
@@ -1063,8 +1115,8 @@
                 .join("")}
             </div>
             ${
-              item.explanation
-                ? `<div class="explanation-box" style="margin-top:12px;"><strong>Explanation</strong>${esc(item.explanation)}${item.reference ? `<div class="explanation-ref">${esc(item.reference)}</div>` : ""}</div>`
+              item.explanation || item.explanation_image_url
+                ? `<div class="explanation-box" style="margin-top:12px;"><strong>Explanation</strong>${esc(item.explanation || "")}${clinicalImage(item.explanation_image_url, "Explanation image")}${item.reference ? `<div class="explanation-ref">${esc(item.reference)}</div>` : ""}</div>`
                 : ""
             }
           </div>`
@@ -1182,6 +1234,7 @@
                 </div>
               </div>
               <div class="mcq-item-stem">${esc(m.question_text)}</div>
+              ${clinicalImage(m.question_image_url, "Question image: X-ray or clinical photo")}
               <div class="mcq-mini-opts">
                 ${Object.keys(m.options || {})
                   .sort()
@@ -1191,8 +1244,8 @@
                   .join("")}
               </div>
               ${
-                m.explanation
-                  ? `<div style="margin-top:10px;font-size:13px;color:var(--text-secondary);"><strong>Explanation:</strong> ${esc(m.explanation)}</div>`
+                m.explanation || m.explanation_image_url
+                  ? `<div class="explanation-box" style="margin-top:10px;"><strong>Explanation:</strong> ${esc(m.explanation || "")}${clinicalImage(m.explanation_image_url, "Explanation image")}</div>`
                   : ""
               }
             </div>`
@@ -1268,6 +1321,7 @@
           <label for="m-stem">Question Stem</label>
           <textarea id="m-stem" required minlength="8" placeholder="Enter clinical vignette / question stem…">${esc(mcq ? mcq.question_text : "")}</textarea>
         </div>
+        ${imageControl("question_image_url", "Question Image (X-ray / Clinical Photo)", mcq?.question_image_url)}
         <div class="form-grid-2">
           ${["A", "B", "C", "D", "E"]
             .map(
@@ -1308,6 +1362,7 @@
           <label for="m-exp">Explanation</label>
           <textarea id="m-exp" placeholder="Clinical rationale and key teaching point…">${esc(mcq ? mcq.explanation : "")}</textarea>
         </div>
+        ${imageControl("explanation_image_url", "Explanation Image", mcq?.explanation_image_url)}
         <div class="field">
           <label for="m-ref">Reference (Optional)</label>
           <input type="text" id="m-ref" value="${esc(mcq ? mcq.reference || "" : "")}" placeholder="e.g. Miller's Review of Orthopaedics" />
@@ -1319,6 +1374,7 @@
       </form>`
     );
 
+    bindImageControls($("#mcq-modal-form"));
     $("#m-cancel").addEventListener("click", closeModal);
     $("#mcq-modal-form").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -1336,6 +1392,8 @@
         status: $("#m-status").value,
         explanation: $("#m-exp").value.trim(),
         reference: $("#m-ref").value.trim() || null,
+        question_image_url: $('[data-image-control="question_image_url"]').dataset.imageUrl || null,
+        explanation_image_url: $('[data-image-control="explanation_image_url"]').dataset.imageUrl || null,
       };
       try {
         if (isEdit) {
@@ -1497,6 +1555,7 @@
                   <label>Stem</label>
                   <textarea class="st-stem">${esc(m.question_text)}</textarea>
                 </div>
+                ${imageControl("question_image_url", "Question Image (X-ray / Clinical Photo)", m.question_image_url)}
                 <div class="form-grid-2">
                   ${Object.keys(m.options || {})
                     .sort()
@@ -1522,6 +1581,7 @@
                   <label>Explanation (Optional)</label>
                   <textarea class="st-exp" style="min-height:56px;">${esc(m.explanation || "")}</textarea>
                 </div>
+                ${imageControl("explanation_image_url", "Explanation Image", m.explanation_image_url)}
               </div>`
                 )
                 .join("")
@@ -1530,6 +1590,7 @@
       </div>
     `;
 
+    bindImageControls(area);
     $("#btn-toggle-raw").addEventListener("click", () => {
       $("#raw-text-preview").classList.toggle("hidden");
     });
@@ -1549,6 +1610,8 @@
           options,
           correct_option: $(".st-correct", card).value,
           explanation: $(".st-exp", card).value.trim(),
+          question_image_url: $('[data-image-control="question_image_url"]', card).dataset.imageUrl || null,
+          explanation_image_url: $('[data-image-control="explanation_image_url"]', card).dataset.imageUrl || null,
           difficulty: "medium",
           status: "published",
         });
@@ -1949,6 +2012,11 @@
     $("#modal-close").addEventListener("click", closeModal);
     $("#modal-backdrop").addEventListener("click", (e) => {
       if (e.target.id === "modal-backdrop") closeModal();
+    });
+    document.addEventListener("click", (e) => {
+      const image = e.target.closest("[data-image-zoom]");
+      if (!image) return;
+      openModal("Clinical Image", `<img class="lightbox-image" src="${esc(image.src)}" alt="${esc(image.alt)}" />`);
     });
 
     window.addEventListener("popstate", () => {

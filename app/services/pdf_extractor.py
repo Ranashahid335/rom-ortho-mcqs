@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 import shutil
 from dataclasses import dataclass
 from typing import Optional
 
+import pymupdf
 from PIL import Image, ImageEnhance, ImageOps
 from pypdf import PdfReader
 
@@ -16,6 +18,18 @@ from app.config import get_settings
 logger = logging.getLogger("rom.pdf_extractor")
 
 MIN_EMBEDDED_CHARS_PER_PAGE = 40
+_QUESTION_ANCHOR_RE = re.compile(r"^\s*(?:Q(?:uestion)?\s*)?(\d{1,3})\s*[.)\-:]\s+")
+_EXPLANATION_MARKER_RE = re.compile(r"\b(?:answer|explanation|rationale|discussion)\b", re.IGNORECASE)
+
+
+@dataclass
+class EmbeddedImage:
+    page_number: int
+    question_number: Optional[int]
+    explanation_image: bool
+    image_bytes: bytes
+    content_type: str
+    filename: str
 
 
 @dataclass
@@ -27,6 +41,8 @@ class ExtractionResult:
     extraction_method: str
     ocr_available: bool
     warnings: list[str]
+    page_texts: list[str]
+    images: list[EmbeddedImage]
 
 
 def is_ocr_available() -> bool:
@@ -61,6 +77,70 @@ def _ocr_single_page(pdf_bytes: bytes, page_number: int, dpi: int) -> str:
     return (text or "").strip()
 
 
+def extract_embedded_images(pdf_bytes: bytes, max_pages: int) -> list[EmbeddedImage]:
+    """Extract sizeable page images and associate each with its nearest question anchor."""
+    extracted: list[EmbeddedImage] = []
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as document:
+        for page_index, page in enumerate(document[:max_pages]):
+            anchors: list[tuple[int, float]] = []
+            markers: list[float] = []
+            for block in page.get_text("dict")["blocks"]:
+                if block.get("type") != 0:
+                    continue
+                for line in block.get("lines", []):
+                    text = "".join(span["text"] for span in line.get("spans", []))
+                    y = float(line["bbox"][1])
+                    match = _QUESTION_ANCHOR_RE.match(text)
+                    if match:
+                        anchors.append((int(match.group(1)), y))
+                    if _EXPLANATION_MARKER_RE.search(text):
+                        markers.append(y)
+
+            seen_xrefs: set[int] = set()
+            for image_info in page.get_images(full=True):
+                xref = image_info[0]
+                if xref in seen_xrefs:
+                    continue
+                seen_xrefs.add(xref)
+                image = document.extract_image(xref)
+                if image["width"] < 100 or image["height"] < 100:
+                    continue
+                rects = page.get_image_rects(xref)
+                if not rects:
+                    continue
+
+                image_bytes = image["image"]
+                ext = image["ext"].lower()
+                content_type = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}.get(ext)
+                if content_type is None:
+                    with Image.open(io.BytesIO(image_bytes)) as pil_image:
+                        converted = pil_image.convert("RGBA" if "A" in pil_image.getbands() else "RGB")
+                        buffer = io.BytesIO()
+                        converted.save(buffer, format="PNG")
+                        image_bytes, content_type, ext = buffer.getvalue(), "image/png", "png"
+
+                y_center = (rects[0].y0 + rects[0].y1) / 2
+                nearest_anchor = min(anchors, key=lambda anchor: abs(anchor[1] - y_center), default=None)
+                question_number = nearest_anchor[0] if nearest_anchor else None
+                preceding_markers = [y for y in markers if y <= y_center]
+                explanation_image = bool(
+                    nearest_anchor
+                    and preceding_markers
+                    and max(preceding_markers) > nearest_anchor[1]
+                )
+                extracted.append(
+                    EmbeddedImage(
+                        page_number=page_index + 1,
+                        question_number=question_number,
+                        explanation_image=explanation_image,
+                        image_bytes=image_bytes,
+                        content_type=content_type,
+                        filename=f"pdf-page-{page_index + 1}-{xref}.{ext}",
+                    )
+                )
+    return extracted
+
+
 def extract_text_from_pdf(
     pdf_bytes: bytes,
     force_ocr: bool = False,
@@ -89,6 +169,7 @@ def extract_text_from_pdf(
     pypdf_pages = 0
     ocr_pages = 0
     collected: list[str] = []
+    page_texts: list[str] = []
 
     for idx in range(pages_to_process):
         page_num = idx + 1
@@ -109,6 +190,7 @@ def extract_text_from_pdf(
                     ocr_text = _ocr_single_page(pdf_bytes, page_num, dpi)
                     if ocr_text:
                         collected.append(ocr_text)
+                        page_texts.append(ocr_text)
                         ocr_pages += 1
                         continue
                 except Exception as exc:
@@ -123,7 +205,10 @@ def extract_text_from_pdf(
 
         if embedded_text:
             collected.append(embedded_text)
+            page_texts.append(embedded_text)
             pypdf_pages += 1
+        else:
+            page_texts.append("")
 
     if ocr_pages > 0 and pypdf_pages > 0:
         method = "hybrid (pypdf + tesseract-ocr)"
@@ -140,4 +225,6 @@ def extract_text_from_pdf(
         extraction_method=method,
         ocr_available=ocr_ready,
         warnings=list(dict.fromkeys(warnings)),
+        page_texts=page_texts,
+        images=extract_embedded_images(pdf_bytes, pages_to_process),
     )
