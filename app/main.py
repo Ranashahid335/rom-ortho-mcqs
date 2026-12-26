@@ -109,8 +109,7 @@ def create_app() -> FastAPI:
             headers={"Cache-Control": "public, max-age=3600"},
         )
 
-    @application.get("/sw.js", include_in_schema=False) (with 4 spaces before @) back right above 
-
+    @application.get("/sw.js", include_in_schema=False)
     def service_worker() -> FileResponse:
         return FileResponse(
             STATIC_DIR / "sw.js",
