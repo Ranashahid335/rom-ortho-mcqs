@@ -27,7 +27,8 @@ from app.models.entities import (
 from app.schemas.dto import McqCreate, McqUpdate, PracticeAnswerRequest
 from app.services.image_storage import upload_image_to_supabase
 from app.utils.audit import log_audit
-from app.utils.deps import get_current_user, require_editor_or_admin
+from app.utils.deps import get_current_user, require_editor_or_admin, require_super_admin
+from app.utils.text_normalize import normalize_mcq_stem
 
 router = APIRouter(prefix="/api/mcqs", tags=["mcqs"])
 
@@ -316,6 +317,46 @@ def get_mcq(
     return _serialize_mcq(mcq, _cat_map(db), _bookmarked_set(db, current_user.id))
 
 
+@router.post("/remove-duplicates")
+def remove_duplicate_mcqs(
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_super_admin),
+) -> dict:
+    """Remove duplicate stems, preserving the richest record and then the earliest."""
+    groups: dict[str, list[MCQ]] = {}
+    rows = db.scalars(select(MCQ).order_by(MCQ.created_at, MCQ.id)).all()
+    for mcq in rows:
+        stem = normalize_mcq_stem(mcq.question_text)
+        if stem:
+            groups.setdefault(stem, []).append(mcq)
+
+    removed = 0
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+
+        def quality_key(mcq: MCQ) -> tuple[int, int, float, str]:
+            image_count = int(bool(mcq.question_image_url)) + int(bool(mcq.explanation_image_url))
+            created_at = mcq.created_at.timestamp() if mcq.created_at else float("inf")
+            return (-image_count, -len(mcq.explanation or ""), created_at, mcq.id)
+
+        keep = min(group, key=quality_key)
+        for mcq in group:
+            if mcq.id != keep.id:
+                db.delete(mcq)
+                removed += 1
+
+    db.commit()
+    log_audit(
+        db,
+        action="mcq_duplicates_removed",
+        actor=admin,
+        target_type="mcq",
+        details={"removed_count": removed},
+    )
+    return {"removed_count": removed}
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_mcq(
     payload: McqCreate,
@@ -330,6 +371,33 @@ def create_mcq(
             status_code=400,
             detail=f"correct_option '{payload.correct_option}' does not exist in options.",
         )
+    normalized_stem = normalize_mcq_stem(payload.question_text)
+    if normalized_stem and not payload.allow_duplicate:
+        existing = db.execute(
+            select(MCQ.id, MCQ.category_id, Category.name, MCQ.question_text)
+            .join(Category, Category.id == MCQ.category_id)
+            .order_by(MCQ.created_at, MCQ.id)
+        )
+        duplicate = next(
+            (
+                row
+                for row in existing
+                if normalize_mcq_stem(row.question_text) == normalized_stem
+            ),
+            None,
+        )
+        if duplicate:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "message": "Duplicate MCQ already exists in the Question Bank",
+                    "existing_mcq": {
+                        "id": duplicate.id,
+                        "category_id": duplicate.category_id,
+                        "category_name": duplicate.name,
+                    },
+                },
+            )
 
     mcq = MCQ(
         category_id=payload.category_id,

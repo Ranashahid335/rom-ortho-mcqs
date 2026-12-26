@@ -170,8 +170,18 @@
       data = { detail: await res.text() };
     }
     if (!res.ok) {
-      const msg = (data && (data.detail || data.message)) || `Request failed (${res.status})`;
-      throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+      const detail = data && (data.detail || data.message);
+      let msg = detail;
+      if (detail && typeof detail === "object" && detail.message) {
+        msg = detail.message;
+        if (detail.existing_mcq) {
+          const existing = detail.existing_mcq;
+          msg += ` (ID: ${existing.id}; category: ${existing.category_name || existing.category_id})`;
+        }
+      }
+      const errorMessage =
+        typeof msg === "string" ? msg : msg ? JSON.stringify(msg) : `Request failed (${res.status})`;
+      throw new Error(errorMessage);
     }
     return data;
   }
@@ -1145,6 +1155,7 @@
             ${
               isEditorOrAdmin()
                 ? `<a class="btn btn-secondary btn-sm" href="/api/mcqs/export/csv${b.category_id ? `?category_id=${b.category_id}` : ""}" target="_blank">Export CSV</a>
+                   ${isSuperAdmin() ? `<button type="button" class="btn btn-danger btn-sm" id="btn-remove-duplicates">Remove Duplicate MCQs</button>` : ""}
                    <button type="button" class="btn btn-primary btn-sm" id="btn-new-mcq">+ New MCQ</button>`
                 : ""
             }
@@ -1190,6 +1201,16 @@
     $("#bank-diff").addEventListener("change", applyFilter);
     $("#bank-bm").addEventListener("change", applyFilter);
     $("#btn-new-mcq")?.addEventListener("click", () => openMcqModal(null));
+    $("#btn-remove-duplicates")?.addEventListener("click", async () => {
+      if (!window.confirm("Permanently remove duplicate MCQs? The most complete record in each group will be kept.")) return;
+      try {
+        const result = await api("/api/mcqs/remove-duplicates", { method: "POST" });
+        toast(`Removed ${result.removed_count} duplicate MCQ(s).`, "success");
+        loadBankResults();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
 
     loadBankResults();
   }
@@ -1321,6 +1342,13 @@
           <label for="m-stem">Question Stem</label>
           <textarea id="m-stem" required minlength="8" placeholder="Enter clinical vignette / question stem…">${esc(mcq ? mcq.question_text : "")}</textarea>
         </div>
+        ${
+          !isEdit
+            ? `<label style="display:inline-flex;align-items:center;gap:8px;margin:0 0 14px;font-size:13px;font-weight:600;color:var(--text-secondary);cursor:pointer;">
+                 <input type="checkbox" id="m-allow-duplicate" /> Allow creating this question even if it is a duplicate
+               </label>`
+            : ""
+        }
         ${imageControl("question_image_url", "Question Image (X-ray / Clinical Photo)", mcq?.question_image_url)}
         <div class="form-grid-2">
           ${["A", "B", "C", "D", "E"]
@@ -1395,6 +1423,7 @@
         question_image_url: $('[data-image-control="question_image_url"]').dataset.imageUrl || null,
         explanation_image_url: $('[data-image-control="explanation_image_url"]').dataset.imageUrl || null,
       };
+      if (!isEdit) payload.allow_duplicate = $("#m-allow-duplicate").checked;
       try {
         if (isEdit) {
           await api(`/api/mcqs/${mcq.id}`, { method: "PUT", body: payload });
@@ -1542,8 +1571,9 @@
               <div class="staging-card" data-sidx="${idx}">
                 <div class="staging-head">
                   <label style="display:inline-flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;">
-                    <input type="checkbox" class="st-keep" checked /> Question #${m.question_number || idx + 1}
+                    <input type="checkbox" class="st-keep" ${m.is_duplicate ? "" : "checked"} /> Question #${m.question_number || idx + 1}
                     ${m.answer_detected ? `<span class="badge badge-easy">Key: ${esc(m.correct_option)}</span>` : `<span class="badge badge-medium">Verify Key</span>`}
+                    ${m.is_duplicate ? `<span class="badge badge-hard">Duplicate</span>` : ""}
                   </label>
                   <select class="input st-cat" style="max-width:260px;padding:6px 10px;">
                     ${state.categories
@@ -1598,7 +1628,7 @@
     $("#btn-import-selected")?.addEventListener("click", async () => {
       const items = [];
       $$(".staging-card", area).forEach((card) => {
-        if (!$(".st-keep", card).checked) return;
+        const selected = $(".st-keep", card).checked;
         const options = {};
         $$(".st-opt", card).forEach((inp) => {
           const val = inp.value.trim();
@@ -1614,6 +1644,8 @@
           explanation_image_url: $('[data-image-control="explanation_image_url"]', card).dataset.imageUrl || null,
           difficulty: "medium",
           status: "published",
+          selected,
+          allow_duplicate: selected && Boolean(st.parsed_mcqs[Number(card.dataset.sidx)]?.is_duplicate),
         });
       });
       if (!items.length) {
@@ -1625,7 +1657,7 @@
           method: "POST",
           body: { upload_id: st.upload_id, items },
         });
-        toast(`Imported ${res.imported_count} MCQs into PostgreSQL!`, "success");
+        toast(`Imported ${res.imported_count} MCQ(s); skipped ${res.skipped_duplicates} duplicate(s).`, "success");
         state.pdfStaging = null;
         area.innerHTML = "";
         loadPdfHistory();
