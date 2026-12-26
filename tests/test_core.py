@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import ast
+import io
 import json
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from app.services.mcq_parser import guess_category_slug, parse_mcqs_from_text
+import httpx
+import pymupdf as fitz
+from PIL import Image
+
+from app.services.mcq_parser import guess_category_slug, parse_mcqs_from_text, question_numbers_from_text
+from app.services.image_storage import upload_image_to_supabase
+from app.services.pdf_extractor import extract_embedded_images
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -20,6 +28,8 @@ class CoreIntegrityTests(unittest.TestCase):
         self.assertIn("pypdf", reqs)
         self.assertIn("pytesseract", reqs)
         self.assertIn("pdf2image", reqs)
+        self.assertIn("httpx", reqs)
+        self.assertIn("pymupdf", reqs)
 
     def test_dockerfile_has_ocr_and_poppler(self) -> None:
         df = (ROOT / "Dockerfile").read_text(encoding="utf-8")
@@ -89,6 +99,7 @@ Answer Key:
 """
         parsed = parse_mcqs_from_text(raw, slug_map)
         self.assertEqual(len(parsed), 2)
+        self.assertEqual(question_numbers_from_text(raw), [1, 2])
         self.assertEqual(parsed[0]["correct_option"], "B")
         self.assertTrue(parsed[0]["answer_detected"])
         self.assertEqual(parsed[0]["suggested_category_slug"], "hand-wrist")
@@ -104,6 +115,43 @@ Answer Key:
             guess_category_slug("Lewinnek safe zone acetabular cup total hip arthroplasty"),
             "arthroplasty-joint-reconstruction",
         )
+
+    def test_pdf_images_skip_small_assets_and_match_question_section(self) -> None:
+        image_buffer = io.BytesIO()
+        Image.new("RGB", (120, 120), "white").save(image_buffer, format="PNG")
+        icon_buffer = io.BytesIO()
+        Image.new("RGB", (32, 32), "black").save(icon_buffer, format="PNG")
+
+        document = fitz.open()
+        page = document.new_page()
+        page.insert_text((50, 40), "1. Which radiograph finding is shown?")
+        page.insert_text((50, 150), "Explanation: this is the relevant finding.")
+        page.insert_image(fitz.Rect(50, 180, 170, 300), stream=image_buffer.getvalue())
+        page.insert_image(fitz.Rect(200, 180, 232, 212), stream=icon_buffer.getvalue())
+
+        images = extract_embedded_images(document.tobytes(), max_pages=1)
+        document.close()
+
+        self.assertEqual(len(images), 1)
+        self.assertEqual(images[0].page_number, 1)
+        self.assertEqual(images[0].question_number, 1)
+        self.assertTrue(images[0].explanation_image)
+        self.assertEqual(images[0].content_type, "image/png")
+
+    def test_supabase_image_upload_uses_storage_auth_and_public_url(self) -> None:
+        response = httpx.Response(200, request=httpx.Request("POST", "https://storage.example"))
+        with patch.dict(
+            "os.environ",
+            {"SUPABASE_URL": "https://storage.example/", "SUPABASE_SERVICE_KEY": "test-key"},
+        ), patch("app.services.image_storage.httpx.post", return_value=response) as post:
+            url = upload_image_to_supabase(b"image-bytes", "clinical photo.png", "image/png")
+
+        request = post.call_args
+        self.assertIn("/storage/v1/object/mcq-images/", request.args[0])
+        self.assertEqual(request.kwargs["headers"]["Authorization"], "Bearer test-key")
+        self.assertEqual(request.kwargs["headers"]["apikey"], "test-key")
+        self.assertEqual(request.kwargs["headers"]["Content-Type"], "image/png")
+        self.assertTrue(url.startswith("https://storage.example/storage/v1/object/public/mcq-images/"))
 
 
 if __name__ == "__main__":

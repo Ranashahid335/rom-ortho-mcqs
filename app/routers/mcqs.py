@@ -6,10 +6,12 @@ import csv
 import io
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+import httpx
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.database import get_db
 from app.models.entities import (
@@ -23,6 +25,7 @@ from app.models.entities import (
     UserRole,
 )
 from app.schemas.dto import McqCreate, McqUpdate, PracticeAnswerRequest
+from app.services.image_storage import upload_image_to_supabase
 from app.utils.audit import log_audit
 from app.utils.deps import get_current_user, require_editor_or_admin
 
@@ -42,6 +45,8 @@ def _serialize_mcq(
         "category_name": cat.name if cat else "Unknown",
         "category_code": cat.short_code if cat else "ORT",
         "question_text": mcq.question_text,
+        "question_image_url": mcq.question_image_url,
+        "explanation_image_url": mcq.explanation_image_url,
         "options": mcq.options,
         "difficulty": mcq.difficulty.value,
         "status": mcq.status.value,
@@ -63,6 +68,30 @@ def _cat_map(db: Session) -> dict[int, Category]:
 
 def _bookmarked_set(db: Session, user_id: str) -> set[str]:
     return set(db.scalars(select(Bookmark.mcq_id).where(Bookmark.user_id == user_id)).all())
+
+
+@router.post("/upload-image")
+async def upload_mcq_image(
+    file: UploadFile = File(...),
+    _editor: User = Depends(require_editor_or_admin),
+) -> dict:
+    if file.content_type not in {"image/png", "image/jpeg", "image/webp"}:
+        raise HTTPException(status_code=400, detail="Only PNG, JPEG, and WebP images are accepted.")
+    file_bytes = await file.read()
+    if not file_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded image is empty.")
+    if len(file_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Image must be 10 MB or smaller.")
+    try:
+        url = await run_in_threadpool(
+            upload_image_to_supabase,
+            file_bytes,
+            file.filename or "image",
+            file.content_type,
+        )
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=f"Image upload failed: {exc}") from exc
+    return {"url": url}
 
 
 @router.get("")
@@ -204,6 +233,8 @@ def record_practice_answer(
         "correct_option": mcq.correct_option,
         "is_correct": is_correct,
         "explanation": mcq.explanation,
+        "question_image_url": mcq.question_image_url,
+        "explanation_image_url": mcq.explanation_image_url,
         "reference": mcq.reference,
     }
 
@@ -303,6 +334,8 @@ def create_mcq(
     mcq = MCQ(
         category_id=payload.category_id,
         question_text=payload.question_text.strip(),
+        question_image_url=payload.question_image_url,
+        explanation_image_url=payload.explanation_image_url,
         options=payload.options,
         correct_option=payload.correct_option,
         explanation=payload.explanation.strip(),
@@ -344,6 +377,10 @@ def update_mcq(
         mcq.category_id = payload.category_id
     if payload.question_text is not None:
         mcq.question_text = payload.question_text.strip()
+    if "question_image_url" in payload.model_fields_set:
+        mcq.question_image_url = payload.question_image_url
+    if "explanation_image_url" in payload.model_fields_set:
+        mcq.explanation_image_url = payload.explanation_image_url
     if payload.options is not None:
         cleaned = {k.strip().upper(): (v or "").strip() for k, v in payload.options.items() if (v or "").strip()}
         if len(cleaned) < 2:

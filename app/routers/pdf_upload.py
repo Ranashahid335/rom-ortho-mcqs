@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from collections import defaultdict, deque
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.config import get_settings
 from app.database import get_db
 from app.models.entities import Category, MCQ, PdfUpload, User
 from app.schemas.dto import PdfBulkImportRequest
-from app.services.mcq_parser import parse_mcqs_from_text
+from app.services.mcq_parser import parse_mcqs_from_text, question_numbers_from_text
+from app.services.image_storage import upload_image_to_supabase
 from app.services.pdf_extractor import extract_text_from_pdf, is_ocr_available
 from app.utils.audit import log_audit
 from app.utils.deps import require_editor_or_admin
@@ -96,6 +100,40 @@ async def extract_pdf_mcqs(
         cats = db.scalars(select(Category).order_by(Category.display_order)).all()
         slug_to_id = {c.slug: c.id for c in cats}
         parsed_mcqs = parse_mcqs_from_text(extraction.full_text, slug_to_id)
+        question_pages: dict[int, deque[int]] = defaultdict(deque)
+        for page_number, page_text in enumerate(extraction.page_texts, start=1):
+            for question_number in question_numbers_from_text(page_text):
+                question_pages[question_number].append(page_number)
+        for item in parsed_mcqs:
+            pages = question_pages[item["question_number"]]
+            item["page_number"] = pages.popleft() if pages else None
+
+        parsed_by_page_number = {
+            (item["page_number"], item["question_number"]): item
+            for item in parsed_mcqs
+            if item["page_number"] is not None
+        }
+        parsed_by_page: dict[int, list[dict]] = defaultdict(list)
+        for item in parsed_mcqs:
+            if item["page_number"] is not None:
+                parsed_by_page[item["page_number"]].append(item)
+
+        for image in extraction.images:
+            target = parsed_by_page_number.get((image.page_number, image.question_number))
+            if target is None:
+                page_items = parsed_by_page.get(image.page_number, [])
+                if page_items:
+                    target = page_items[0]
+            if target is None:
+                continue
+            image_url = await run_in_threadpool(
+                upload_image_to_supabase,
+                image.image_bytes,
+                image.filename,
+                image.content_type,
+            )
+            image_field = "explanation_image_url" if image.explanation_image else "question_image_url"
+            target.setdefault(image_field, image_url)
 
         upload_record.extraction_method = extraction.extraction_method
         upload_record.total_pages = extraction.total_pages
@@ -180,6 +218,8 @@ def import_staged_mcqs(
                 correct_option=correct,
                 explanation=(item.explanation or "").strip(),
                 reference=(item.reference or f"Imported from {upload.filename}")[:255],
+                question_image_url=item.question_image_url,
+                explanation_image_url=item.explanation_image_url,
                 difficulty=item.difficulty,
                 status=item.status,
                 tags=["pdf-import"],

@@ -132,6 +132,15 @@ def _extract_answer_key_map(raw_text: str) -> tuple[str, dict[int, str]]:
     return body, pairs
 
 
+def question_numbers_from_text(raw_text: str) -> list[int]:
+    """Return numbered question starts, including questions that continue across pages."""
+    if not raw_text or not raw_text.strip():
+        return []
+    normalized = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+    body, _ = _extract_answer_key_map(normalized)
+    return [int(match.group(1)) for match in _QUESTION_START_RE.finditer(body)]
+
+
 def parse_mcqs_from_text(raw_text: str, slug_to_cat_id: dict[str, int]) -> List[dict]:
     """Parse numbered MCQs with A-E options, answers, explanations, and auto-category tagging."""
     if not raw_text or not raw_text.strip():
