@@ -87,6 +87,9 @@ class McqBase(BaseModel):
     correct_option: str = Field(..., min_length=1, max_length=2)
     explanation: str = Field(default="")
     reference: Optional[str] = Field(default=None, max_length=255)
+    question_image_url: Optional[str] = None
+    explanation_image_url: Optional[str] = None
+
     difficulty: DifficultyLevel = DifficultyLevel.MEDIUM
     status: McqStatus = McqStatus.PUBLISHED
     tags: List[str] = Field(default_factory=list)
@@ -119,6 +122,9 @@ class McqUpdate(BaseModel):
     correct_option: Optional[str] = None
     explanation: Optional[str] = None
     reference: Optional[str] = None
+    question_image_url: Optional[str] = None
+    explanation_image_url: Optional[str] = None
+
     difficulty: Optional[DifficultyLevel] = None
     status: Optional[McqStatus] = None
     tags: Optional[List[str]] = None
@@ -169,6 +175,9 @@ class PdfImportItem(BaseModel):
     correct_option: str = "A"
     explanation: str = ""
     reference: Optional[str] = None
+    question_image_url: Optional[str] = None
+    explanation_image_url: Optional[str] = None
+
     difficulty: DifficultyLevel = DifficultyLevel.MEDIUM
     status: McqStatus = McqStatus.PUBLISHED
 
