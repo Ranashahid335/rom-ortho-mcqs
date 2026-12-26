@@ -40,13 +40,28 @@
       active: false,
       attemptId: null,
       title: "",
+      mode: "mock",
+      examType: "full_mock",
       questions: [],
       index: 0,
       remainingSec: 0,
       elapsedSec: 0,
       timerHandle: null,
+      submitting: false,
+      startedAt: null,
       result: null,
-      config: { category_ids: [], question_count: 20, duration_minutes: 30, difficulty: "" },
+      config: {
+        exam_type: "full_mock",
+        title: "",
+        category_ids: [],
+        topics: [],
+        question_count: 20,
+        duration_minutes: 30,
+        difficulty: "",
+        negative_marking_enabled: false,
+        negative_marking_value: 0.25,
+        include_attempted: true,
+      },
     },
     // Bank filters
     bank: { page: 1, category_id: "", difficulty: "", status: "", search: "", bookmarked_only: false },
@@ -806,13 +821,30 @@
       }
       if (state.exam.remainingSec <= 0) {
         stopExamTimer();
-        toast("Time is up! Submitting your mock exam…", "info");
-        submitActiveExam();
+        toast("Time is up. Your examination is being submitted.", "info");
+        submitActiveExam(true);
       }
     }, 1000);
   }
 
-  function renderExam() {
+  function loadSavedExamConfig() {
+    try {
+      const saved = JSON.parse(localStorage.getItem("rom_exam_settings") || "null");
+      if (saved && typeof saved === "object") {
+        state.exam.config = { ...state.exam.config, ...saved };
+        if (!Array.isArray(state.exam.config.category_ids)) state.exam.config.category_ids = [];
+        if (!Array.isArray(state.exam.config.topics)) state.exam.config.topics = [];
+      }
+    } catch {
+      localStorage.removeItem("rom_exam_settings");
+    }
+  }
+
+  function saveExamConfig() {
+    localStorage.setItem("rom_exam_settings", JSON.stringify(state.exam.config));
+  }
+
+  async function renderExam() {
     if (state.exam.result) {
       renderExamResult(state.exam.result);
       return;
@@ -821,64 +853,121 @@
       renderExamRunner();
       return;
     }
+    loadSavedExamConfig();
     const cfg = state.exam.config;
     const root = $("#view-root");
+    let filters;
+    try {
+      filters = await api("/api/exams/filters");
+    } catch (err) {
+      root.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+      return;
+    }
+    if (state.route !== "/exam" || state.exam.active) return;
+    const examModes = [
+      ["practice", "Practice mode · instant feedback"],
+      ["timed", "Timed examination"],
+      ["full_mock", "Full mock examination"],
+      ["subject", "Subject-specific"],
+      ["topic", "Topic-specific"],
+      ["incorrect", "Incorrect MCQs"],
+      ["bookmarked", "Bookmarked MCQs"],
+      ["random", "Random mixed"],
+      ["image_based", "Image-based"],
+      ["clinical_case", "Clinical case"],
+    ];
     root.innerHTML = `
-      <div class="card setup-card">
-        <div class="section-header">
-          <div>
-            <h2>Start Timed Mock Exam</h2>
-            <p class="muted" style="font-size:13.5px;margin-top:4px;">Balanced sampling across orthopaedic specialties. Answers and explanations are withheld until submission.</p>
+      <div class="exam-config-layout">
+        <section class="card exam-config-card">
+          <div class="exam-config-heading">
+            <span class="eyebrow">PROFESSIONAL EXAMINATION ENGINE</span>
+            <h2>Build your examination</h2>
+            <p class="muted">Configure a focused revision session or a formal exam. Formal modes keep answers hidden until submission.</p>
           </div>
-        </div>
 
-        <div class="form-grid-2">
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="e-title">Examination name</label>
+              <input class="input" id="e-title" maxlength="160" placeholder="e.g. FRCS Trauma Revision" value="${esc(cfg.title)}" />
+            </div>
+            <div class="field">
+              <label for="e-mode">Examination mode</label>
+              <select id="e-mode">${examModes
+                .map(([value, label]) => `<option value="${value}" ${cfg.exam_type === value ? "selected" : ""}>${label}</option>`)
+                .join("")}</select>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="e-count">Question count</label>
+              <input class="input" id="e-count" type="number" min="1" max="200" value="${cfg.question_count}" />
+            </div>
+            <div class="field">
+              <label for="e-duration">Time limit (minutes)</label>
+              <input class="input" id="e-duration" type="number" min="1" max="300" value="${cfg.duration_minutes}" />
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="e-diff">Difficulty</label>
+              <select id="e-diff">
+                <option value="">All difficulty levels</option>
+                <option value="easy" ${cfg.difficulty === "easy" ? "selected" : ""}>Easy</option>
+                <option value="medium" ${cfg.difficulty === "medium" ? "selected" : ""}>Medium</option>
+                <option value="hard" ${cfg.difficulty === "hard" ? "selected" : ""}>Hard</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="e-topics">Topics · Ctrl/Cmd-click to select multiple</label>
+              <select id="e-topics" multiple size="4">${filters.topics
+                .map((topic) => `<option value="${esc(topic)}" ${cfg.topics.includes(topic) ? "selected" : ""}>${esc(topic)}</option>`)
+                .join("")}</select>
+            </div>
+          </div>
+
           <div class="field">
-            <label for="e-count">Number of Questions</label>
-            <select id="e-count">
-              ${[10, 15, 20, 30, 50, 100]
-                .map((n) => `<option value="${n}" ${cfg.question_count === n ? "selected" : ""}>${n} Questions</option>`)
-                .join("")}
-            </select>
-          </div>
-          <div class="field">
-            <label for="e-duration">Time Limit (minutes)</label>
-            <select id="e-duration">
-              ${[10, 15, 20, 30, 45, 60, 90, 120]
-                .map((m) => `<option value="${m}" ${cfg.duration_minutes === m ? "selected" : ""}>${m} Minutes</option>`)
-                .join("")}
-            </select>
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="e-diff">Difficulty Filter</label>
-          <select id="e-diff">
-            <option value="">Mixed (All Difficulties)</option>
-            <option value="easy" ${cfg.difficulty === "easy" ? "selected" : ""}>Easy</option>
-            <option value="medium" ${cfg.difficulty === "medium" ? "selected" : ""}>Medium</option>
-            <option value="hard" ${cfg.difficulty === "hard" ? "selected" : ""}>Hard</option>
-          </select>
-        </div>
-
-        <div class="field">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <label>Categories (leave blank for balanced exam across all 15)</label>
-            <button type="button" class="btn-link" id="e-clear-cats">Clear selection</button>
-          </div>
-          <div class="chip-grid" id="e-cat-chips">
-            ${state.categories
+            <div class="exam-filter-title">
+              <label>Subjects <span class="muted">(none selected = mixed subjects)</span></label>
+              <button type="button" class="btn-link" id="e-clear-cats">Clear</button>
+            </div>
+            <div class="chip-grid" id="e-cat-chips">${filters.categories
               .map(
-                (c) =>
-                  `<button type="button" class="chip ${cfg.category_ids.includes(c.id) ? "selected" : ""}" data-ecat="${c.id}">${esc(c.short_code)} · ${esc(c.name)}</button>`
+                (category) =>
+                  `<button type="button" class="chip ${cfg.category_ids.includes(category.id) ? "selected" : ""}" data-ecat="${category.id}">${esc(category.short_code)} · ${esc(category.name)}</button>`
               )
-              .join("")}
+              .join("")}</div>
           </div>
-        </div>
 
-        <div style="display:flex;justify-content:flex-end;margin-top:10px;">
-          <button type="button" class="btn btn-primary btn-lg" id="btn-start-exam">Launch Mock Exam</button>
-        </div>
+          <div class="exam-settings-grid">
+            <label class="exam-setting">
+              <input type="checkbox" id="e-include-attempted" ${cfg.include_attempted ? "checked" : ""} />
+              <span><strong>Include previously attempted MCQs</strong><small>Turn off to only use unseen questions.</small></span>
+            </label>
+            <label class="exam-setting">
+              <input type="checkbox" id="e-negative" ${cfg.negative_marking_enabled ? "checked" : ""} />
+              <span><strong>Enable negative marking</strong><small>Deduct points for incorrect answers.</small></span>
+            </label>
+            <div class="field" id="e-negative-value-wrap">
+              <label for="e-negative-value">Deduction per incorrect answer</label>
+              <select id="e-negative-value">
+                ${[0.25, 0.33, 0.5, 1].map((value) => `<option value="${value}" ${Number(cfg.negative_marking_value) === value ? "selected" : ""}>${value} point${value === 1 ? "" : "s"}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+
+          <div class="exam-config-actions">
+            <p class="muted">Question sequence and answer choice order are randomized for every attempt.</p>
+            <button type="button" class="btn btn-primary btn-lg" id="btn-start-exam">Start examination</button>
+          </div>
+        </section>
+        <aside class="card exam-history-card">
+          <span class="eyebrow">YOUR PROGRESS</span>
+          <h3>Recent examinations</h3>
+          <div id="exam-history-preview" class="exam-history-preview"><span class="muted">Loading history…</span></div>
+          <button type="button" class="btn btn-secondary btn-block" id="e-view-history">View full history &amp; analytics</button>
+        </aside>
       </div>
     `;
 
@@ -888,34 +977,106 @@
         if (cfg.category_ids.includes(id)) cfg.category_ids = cfg.category_ids.filter((x) => x !== id);
         else cfg.category_ids.push(id);
         b.classList.toggle("selected");
+        saveExamConfig();
       })
     );
     $("#e-clear-cats").addEventListener("click", () => {
       cfg.category_ids = [];
       renderExam();
     });
+    $("#e-mode").addEventListener("change", () => {
+      cfg.exam_type = $("#e-mode").value;
+      if (cfg.exam_type === "practice") {
+        cfg.negative_marking_enabled = false;
+        $("#e-negative").checked = false;
+        $("#e-negative-value-wrap").classList.add("hidden");
+      }
+      saveExamConfig();
+      $("#e-duration").disabled = cfg.exam_type === "practice";
+      $("#e-negative").disabled = cfg.exam_type === "practice";
+    });
+    $("#e-negative").addEventListener("change", () => {
+      $("#e-negative-value-wrap").classList.toggle("hidden", !$("#e-negative").checked);
+    });
+    $("#e-negative-value-wrap").classList.toggle("hidden", !cfg.negative_marking_enabled);
+    $("#e-duration").disabled = cfg.exam_type === "practice";
+    $("#e-negative").disabled = cfg.exam_type === "practice";
+    $("#e-view-history").addEventListener("click", () => navigate("/analytics"));
+    api("/api/exams/history")
+      .then((history) => {
+        const preview = $("#exam-history-preview");
+        if (!preview) return;
+        preview.innerHTML = history.length
+          ? history.slice(0, 5).map((item) => `
+            <button type="button" class="exam-history-item" data-exam-review="${esc(item.id)}">
+              <span><strong>${esc(item.title)}</strong><small>${formatDate(item.started_at)} · ${esc(item.exam_type || "exam")}</small></span>
+              <b>${item.status === "completed" ? `${item.score_percent}%` : "In progress"}</b>
+            </button>`).join("")
+          : `<p class="muted">Your completed attempts will appear here.</p>`;
+        $$("[data-exam-review]", preview).forEach((button) =>
+          button.addEventListener("click", () => openExamReview(button.dataset.examReview))
+        );
+      })
+      .catch((err) => {
+        const preview = $("#exam-history-preview");
+        if (preview) preview.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+      });
     $("#btn-start-exam").addEventListener("click", async () => {
+      cfg.exam_type = $("#e-mode").value;
+      cfg.title = $("#e-title").value.trim();
       cfg.question_count = Number($("#e-count").value);
       cfg.duration_minutes = Number($("#e-duration").value);
       cfg.difficulty = $("#e-diff").value;
+      cfg.topics = Array.from($("#e-topics").selectedOptions, (option) => option.value);
+      cfg.include_attempted = $("#e-include-attempted").checked;
+      cfg.negative_marking_enabled = $("#e-negative").checked;
+      cfg.negative_marking_value = Number($("#e-negative-value").value);
+      if (cfg.exam_type === "subject" && !cfg.category_ids.length) {
+        toast("Choose at least one subject for a subject-specific exam.", "error");
+        return;
+      }
+      if (cfg.exam_type === "topic" && !cfg.topics.length) {
+        toast("Choose at least one topic for a topic-specific exam.", "error");
+        return;
+      }
+      if (cfg.exam_type === "practice") cfg.negative_marking_enabled = false;
+      if (!Number.isInteger(cfg.question_count) || cfg.question_count < 1 || cfg.question_count > 200) {
+        toast("Choose between 1 and 200 questions.", "error");
+        return;
+      }
+      if (cfg.exam_type !== "practice" && (!Number.isInteger(cfg.duration_minutes) || cfg.duration_minutes < 1 || cfg.duration_minutes > 300)) {
+        toast("Choose a time limit between 1 and 300 minutes.", "error");
+        return;
+      }
+      saveExamConfig();
       try {
         const body = {
-          mode: "mock",
+          mode: cfg.exam_type === "practice" ? "practice" : "mock",
+          exam_type: cfg.exam_type,
+          title: cfg.title || null,
           category_ids: cfg.category_ids,
+          topics: cfg.topics,
           question_count: cfg.question_count,
-          duration_minutes: cfg.duration_minutes,
+          duration_minutes: cfg.exam_type === "practice" ? null : cfg.duration_minutes,
+          negative_marking_enabled: cfg.negative_marking_enabled,
+          negative_marking_value: cfg.negative_marking_value,
+          include_attempted: cfg.include_attempted,
         };
         if (cfg.difficulty) body.difficulty = cfg.difficulty;
         const data = await api("/api/exams/start", { method: "POST", body });
         state.exam.attemptId = data.attempt_id;
         state.exam.title = data.title;
+        state.exam.mode = data.mode;
+        state.exam.examType = data.exam_type;
         state.exam.questions = data.questions;
         state.exam.index = 0;
-        state.exam.remainingSec = (data.duration_minutes || 30) * 60;
+        state.exam.remainingSec = data.duration_minutes ? data.duration_minutes * 60 : 0;
         state.exam.elapsedSec = 0;
+        state.exam.startedAt = Date.parse(data.started_at);
+        state.exam.submitting = false;
         state.exam.active = true;
         state.exam.result = null;
-        startExamTimer();
+        if (data.duration_minutes) startExamTimer();
         renderExamRunner();
       } catch (err) {
         toast(err.message, "error");
@@ -923,15 +1084,54 @@
     });
   }
 
+  async function openExamReview(attemptId) {
+    try {
+      const result = await api(`/api/exams/${attemptId}`);
+      if (result.status === "in_progress") {
+        state.exam.attemptId = result.attempt_id;
+        state.exam.title = result.title;
+        state.exam.mode = result.mode;
+        state.exam.examType = result.exam_type;
+        state.exam.questions = result.questions;
+        state.exam.index = 0;
+        state.exam.remainingSec = result.remaining_seconds || 0;
+        state.exam.elapsedSec = result.elapsed_seconds || 0;
+        state.exam.startedAt = Date.parse(result.started_at);
+        state.exam.active = true;
+        state.exam.result = null;
+        if (result.remaining_seconds !== null) startExamTimer();
+        renderExamRunner();
+      } else {
+        state.exam.result = result;
+        state.exam.active = false;
+        navigate("/exam");
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
   function renderExamRunner() {
     const e = state.exam;
     const q = e.questions[e.index];
-    const optKeys = Object.keys(q.options || {}).sort();
+    if (!q) return;
+    const optKeys = q.option_order?.length ? q.option_order : Object.keys(q.options || {}).sort();
     const answeredCount = e.questions.filter((x) => !!x.selected_option).length;
+    const progress = e.questions.length ? Math.round((answeredCount / e.questions.length) * 100) : 0;
+    const practice = e.mode === "practice";
 
     const root = $("#view-root");
     root.innerHTML = `
-      <div class="runner-layout">
+      <div class="exam-runner">
+        <header class="exam-runner-header">
+          <div><span class="eyebrow">${esc((e.examType || "full_mock").replaceAll("_", " ").toUpperCase())}</span><h2>${esc(e.title)}</h2></div>
+          <div class="exam-header-stats">
+            ${e.remainingSec > 0 ? `<div class="timer-box ${e.remainingSec <= 60 ? "danger" : e.remainingSec <= 300 ? "warn" : ""}" id="exam-timer">${formatTime(e.remainingSec)}</div>` : `<span class="badge badge-info">Practice mode</span>`}
+            <div class="exam-progress-copy"><strong>${answeredCount}/${e.questions.length}</strong><span>answered</span></div>
+          </div>
+          <div class="exam-progress-track"><div class="exam-progress-fill" style="width:${progress}%"></div></div>
+        </header>
+        <div class="runner-layout">
         <article class="question-card">
           <div class="q-meta-bar">
             <div class="q-meta-left">
@@ -940,7 +1140,7 @@
               <span class="badge badge-neutral">${esc(q.category_name)}</span>
             </div>
             <button type="button" class="btn btn-sm ${q.is_flagged ? "btn-accent" : "btn-secondary"}" id="e-flag-btn">
-              ${q.is_flagged ? "⚑ Flagged" : "⚐ Flag for Review"}
+              ${q.is_flagged ? "Marked for review" : "Mark for review"}
             </button>
           </div>
 
@@ -958,23 +1158,25 @@
               )
               .join("")}
           </div>
+          ${practice && q.feedback ? `<div class="alert ${q.feedback.is_correct ? "alert-success" : "alert-danger"}"><strong>${q.feedback.is_correct ? "Correct" : "Not quite"}</strong><div>${esc(q.feedback.explanation || "")}</div>${clinicalImage(q.feedback.explanation_image_url, "Explanation image")}${q.feedback.reference ? `<small>${esc(q.feedback.reference)}</small>` : ""}</div>` : ""}
+          ${q.selected_option ? `<button type="button" class="btn-link" id="e-clear-answer">Clear selected answer</button>` : ""}
 
           <div class="q-footer">
             <button type="button" class="btn btn-secondary" id="e-prev-btn" ${e.index === 0 ? "disabled" : ""}>← Previous</button>
-            <span class="muted" style="font-size:12.5px;">${answeredCount} / ${e.questions.length} answered</span>
+            <span class="muted" style="font-size:12.5px;">Question ${e.index + 1} of ${e.questions.length}</span>
             <button type="button" class="btn btn-primary" id="e-next-btn">${e.index === e.questions.length - 1 ? "Review Palette" : "Next →"}</button>
           </div>
         </article>
 
-        <aside class="card">
-          <div class="timer-box ${e.remainingSec <= 60 ? "danger" : e.remainingSec <= 300 ? "warn" : ""}" id="exam-timer">${formatTime(e.remainingSec)}</div>
+        <aside class="card exam-navigator">
           <div style="font-size:12.5px;font-weight:700;color:var(--text-secondary);">Question Navigator</div>
           <div class="palette-grid">
             ${e.questions
               .map((item, idx) => {
                 const cls = [
                   "pal-btn",
-                  item.is_flagged ? "flagged" : item.selected_option ? "answered" : "",
+                  item.selected_option ? "answered" : "unanswered",
+                  item.is_flagged ? "flagged" : "",
                   idx === e.index ? "current" : "",
                 ]
                   .filter(Boolean)
@@ -984,11 +1186,13 @@
               .join("")}
           </div>
           <div class="legend-row">
-            <span>Teal = Answered</span>
-            <span>Amber = Flagged</span>
+            <span><i class="legend-dot answered-dot"></i> Answered</span>
+            <span><i class="legend-dot"></i> Unanswered</span>
+            <span><i class="legend-dot flagged-dot"></i> Marked</span>
           </div>
-          <button type="button" class="btn btn-primary btn-block" id="e-submit-btn">Submit Mock Exam</button>
+          <button type="button" class="btn btn-primary btn-block" id="e-submit-btn">Submit examination</button>
         </aside>
+      </div>
       </div>
     `;
 
@@ -996,27 +1200,44 @@
       b.addEventListener("click", async () => {
         const chosen = b.dataset.eopt;
         q.selected_option = chosen;
-        renderExamRunner();
         try {
-          await api(`/api/exams/${e.attemptId}/answer`, {
+          const response = await api(`/api/exams/${e.attemptId}/answer`, {
             method: "PATCH",
             body: { mcq_id: q.id, selected_option: chosen },
           });
+          if (practice) q.feedback = response;
+          renderExamRunner();
         } catch (err) {
           toast(err.message, "error");
+          if (err.message.toLowerCase().includes("expired")) openExamReview(e.attemptId);
         }
       })
     );
-    $("#e-flag-btn").addEventListener("click", async () => {
-      q.is_flagged = !q.is_flagged;
-      renderExamRunner();
+    $("#e-clear-answer")?.addEventListener("click", async () => {
       try {
         await api(`/api/exams/${e.attemptId}/answer`, {
           method: "PATCH",
-          body: { mcq_id: q.id, is_flagged: q.is_flagged },
+          body: { mcq_id: q.id, selected_option: null },
         });
+        q.selected_option = null;
+        q.feedback = null;
+        renderExamRunner();
       } catch (err) {
         toast(err.message, "error");
+        if (err.message.toLowerCase().includes("expired")) openExamReview(e.attemptId);
+      }
+    });
+    $("#e-flag-btn").addEventListener("click", async () => {
+      try {
+        await api(`/api/exams/${e.attemptId}/answer`, {
+          method: "PATCH",
+          body: { mcq_id: q.id, is_flagged: !q.is_flagged },
+        });
+        q.is_flagged = !q.is_flagged;
+        renderExamRunner();
+      } catch (err) {
+        toast(err.message, "error");
+        if (err.message.toLowerCase().includes("expired")) openExamReview(e.attemptId);
       }
     });
     $("#e-prev-btn").addEventListener("click", () => {
@@ -1030,7 +1251,7 @@
         e.index++;
         renderExamRunner();
       } else {
-        toast("Click Submit Mock Exam when ready to grade.", "info");
+        toast("Review the question palette, then submit when ready.", "info");
       }
     });
     $$("[data-ejump]").forEach((b) =>
@@ -1039,17 +1260,25 @@
         renderExamRunner();
       })
     );
-    $("#e-submit-btn").addEventListener("click", () => {
-      const unanswered = e.questions.length - answeredCount;
-      const msg =
-        unanswered > 0
-          ? `You have ${unanswered} unanswered question(s). Submit exam now?`
-          : "Submit your completed mock exam for grading?";
-      if (window.confirm(msg)) submitActiveExam();
+    $("#e-submit-btn").addEventListener("click", showSubmitConfirmation);
+  }
+
+  function showSubmitConfirmation() {
+    const unanswered = state.exam.questions.length - state.exam.questions.filter((question) => question.selected_option).length;
+    openModal(
+      "Submit examination?",
+      `<div class="exam-submit-summary"><p>${unanswered ? `You have <strong>${unanswered} unanswered question${unanswered === 1 ? "" : "s"}</strong>.` : "All questions have an answer."}</p><p class="muted">After submission, answers cannot be changed and your result with full review will be available.</p><div class="exam-modal-actions"><button type="button" class="btn btn-secondary" id="exam-submit-cancel">Continue exam</button><button type="button" class="btn btn-primary" id="exam-submit-confirm">Submit now</button></div></div>`
+    );
+    $("#exam-submit-cancel").addEventListener("click", closeModal);
+    $("#exam-submit-confirm").addEventListener("click", () => {
+      closeModal();
+      submitActiveExam();
     });
   }
 
-  async function submitActiveExam() {
+  async function submitActiveExam(timeExpired = false) {
+    if (state.exam.submitting || !state.exam.attemptId) return;
+    state.exam.submitting = true;
     stopExamTimer();
     try {
       const result = await api(`/api/exams/${state.exam.attemptId}/submit`, {
@@ -1060,12 +1289,15 @@
       state.exam.result = result;
       renderExamResult(result);
     } catch (err) {
+      state.exam.submitting = false;
       toast(err.message, "error");
+      if (!timeExpired && state.exam.remainingSec > 0) startExamTimer();
     }
   }
 
   function renderExamResult(res) {
     const root = $("#view-root");
+    const breakdown = res.subject_breakdown?.length ? res.subject_breakdown : res.category_breakdown || [];
     root.innerHTML = `
       <div class="card" style="margin-bottom:20px;">
         <div class="score-hero">
@@ -1076,27 +1308,29 @@
           <div style="flex:1;">
             <h2>${esc(res.title)}</h2>
             <p class="muted" style="margin-top:6px;">
-              ${res.correct_count} correct out of ${res.total_questions} questions · Answered: ${res.answered_count} · Time spent: ${formatTime(res.time_spent_seconds)}
+              Score ${Number(res.total_score || 0).toFixed(2)} points · ${res.correct_count} correct · ${res.incorrect_count || 0} incorrect · ${res.unattempted_count ?? Math.max(res.total_questions - res.answered_count, 0)} unattempted
             </p>
+            <p class="muted" style="margin-top:4px;">Time ${formatTime(res.time_spent_seconds)} · Average ${Number(res.average_time_per_question_seconds || 0).toFixed(1)} sec/question</p>
             <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary" id="er-new-btn">Take Another Mock</button>
+              <button type="button" class="btn btn-primary" id="er-new-btn">Create another examination</button>
               <button type="button" class="btn btn-secondary" id="er-stats-btn">View All History</button>
             </div>
           </div>
         </div>
 
-        <h3 style="margin-bottom:10px;">Category Performance Breakdown</h3>
-        ${(res.category_breakdown || [])
+        <h3 style="margin-bottom:10px;">Subject performance</h3>
+        ${breakdown
           .map((cb) => {
             const cls = cb.accuracy_percent >= 70 ? "good" : cb.accuracy_percent >= 50 ? "mid" : "low";
             return `
               <div class="bar-row">
-                <div><strong>${esc(cb.short_code)}</strong> · ${esc(cb.category_name)}</div>
+                <div><strong>${esc(cb.short_code || "")}</strong> · ${esc(cb.name || cb.category_name)}</div>
                 <div class="bar-track"><div class="bar-fill ${cls}" style="width:${cb.accuracy_percent}%;"></div></div>
                 <div class="mono" style="text-align:right;">${cb.correct}/${cb.total}</div>
               </div>`;
           })
           .join("")}
+        ${(res.topic_breakdown || []).length ? `<h3 style="margin:18px 0 10px;">Topic performance</h3>${res.topic_breakdown.map((topic) => `<div class="bar-row"><div>${esc(topic.topic)}</div><div class="bar-track"><div class="bar-fill ${topic.accuracy_percent >= 70 ? "good" : topic.accuracy_percent >= 50 ? "mid" : "low"}" style="width:${topic.accuracy_percent}%;"></div></div><div class="mono" style="text-align:right;">${topic.correct}/${topic.total}</div></div>`).join("")}` : ""}
       </div>
 
       <div class="section-header"><h3>Full Answer Review</h3></div>
@@ -1109,26 +1343,21 @@
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                 <span class="mono muted">Q${i + 1}</span>
                 <span class="cat-code">${esc(item.category_code)}</span>
-                <span class="badge ${item.is_correct ? "badge-easy" : "badge-hard"}">${item.is_correct ? "Correct" : item.selected_option ? "Incorrect" : "Skipped"}</span>
+                <span class="badge ${item.is_correct ? "badge-easy" : item.selected_option ? "badge-hard" : "badge-neutral"}">${item.is_correct ? "Correct" : item.selected_option ? "Incorrect" : "Unattempted"}</span>
               </div>
               <span class="muted" style="font-size:12.5px;">Your answer: <strong>${esc(item.selected_option || "—")}</strong> · Correct: <strong>${esc(item.correct_option)}</strong></span>
             </div>
             <div class="mcq-item-stem">${esc(item.question_text)}</div>
             ${clinicalImage(item.question_image_url, "Question image: X-ray or clinical photo")}
             <div class="mcq-mini-opts">
-              ${Object.keys(item.options || {})
-                .sort()
+              ${(item.option_order?.length ? item.option_order : Object.keys(item.options || {}).sort())
                 .map(
                   (k) =>
                     `<div class="${k === item.correct_option ? "is-ans" : ""}"><strong>${esc(k)}.</strong> ${esc(item.options[k])}</div>`
                 )
                 .join("")}
             </div>
-            ${
-              item.explanation || item.explanation_image_url
-                ? `<div class="explanation-box" style="margin-top:12px;"><strong>Explanation</strong>${esc(item.explanation || "")}${clinicalImage(item.explanation_image_url, "Explanation image")}${item.reference ? `<div class="explanation-ref">${esc(item.reference)}</div>` : ""}</div>`
-                : ""
-            }
+            ${(item.explanation || item.explanation_image_url || item.reference) ? `<div class="explanation-box" style="margin-top:12px;"><strong>Explanation</strong>${esc(item.explanation || "")}${clinicalImage(item.explanation_image_url, "Explanation image")}${item.reference ? `<div class="explanation-ref">${esc(item.reference)}</div>` : ""}</div>` : ""}
           </div>`
           )
           .join("")}

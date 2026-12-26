@@ -149,16 +149,21 @@ class PracticeAnswerRequest(BaseModel):
 
 class ExamStartRequest(BaseModel):
     mode: str = Field(default="mock", pattern="^(mock|practice)$")
-    title: Optional[str] = Field(default=None, max_length=160)
+    exam_type: Optional[str] = Field(default=None, pattern="^(practice|timed|full_mock|subject|topic|incorrect|bookmarked|random|image_based|clinical_case)$")
+    title: Optional[str] = Field(default=None, min_length=1, max_length=160)
     category_ids: List[int] = Field(default_factory=list)
+    topics: List[str] = Field(default_factory=list, max_length=30)
     question_count: int = Field(default=20, ge=1, le=200)
     duration_minutes: Optional[int] = Field(default=30, ge=1, le=300)
     difficulty: Optional[DifficultyLevel] = None
+    negative_marking_enabled: bool = False
+    negative_marking_value: float = Field(default=0.25, ge=0, le=1)
+    include_attempted: bool = True
 
 
 class ExamSaveAnswerRequest(BaseModel):
     mcq_id: str
-    selected_option: Optional[str] = None
+    selected_option: Optional[str] = Field(default=None, max_length=4)
     is_flagged: Optional[bool] = None
 
 

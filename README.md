@@ -108,3 +108,16 @@ This outputs `app-release-signed.apk` ready for sideloading on Android devices.
 | PDF / OCR | `GET /api/pdf/capabilities`, `GET /api/pdf/uploads`, `POST /api/pdf/extract`, `POST /api/pdf/import` | Editor / Super Admin |
 | Analytics | `GET /api/analytics/overview` | Auth |
 | Admin RBAC | `GET /api/admin/users`, `POST /api/admin/users`, `PATCH /api/admin/users/{id}`, `DELETE /api/admin/users/{id}`, `GET /api/admin/audit-logs` | Super Admin |
+
+## R1 Professional Examination Engine
+
+Before deploying R1 against an existing PostgreSQL/Supabase database, run
+[`migrations/001_professional_exam_engine.sql`](migrations/001_professional_exam_engine.sql)
+in the Supabase SQL Editor. The migration only adds exam configuration and
+answer-snapshot columns plus an attempt-history index; it does not rewrite
+existing users, MCQs, or attempt records.
+
+The exam builder supports practice, timed, full mock, subject/topic,
+incorrect-answer, bookmarked, random, image-based, and clinical-case sessions.
+Formal exam answers remain hidden until submission; attempts store a snapshot
+of each question and randomized option order for stable post-exam review.
