@@ -16,11 +16,22 @@ from PIL import Image
 from app.services.mcq_parser import guess_category_slug, parse_mcqs_from_text, question_numbers_from_text
 from app.services.image_storage import upload_image_to_supabase
 from app.services.pdf_extractor import extract_embedded_images
+from app.utils.text_normalize import normalize_mcq_stem
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 class CoreIntegrityTests(unittest.TestCase):
+    def test_mcq_stem_normalization_ignores_numbering_case_and_punctuation(self) -> None:
+        self.assertEqual(
+            normalize_mcq_stem("Q1. What is the best treatment?"),
+            normalize_mcq_stem("MCQ 5: WHAT IS THE BEST TREATMENT!"),
+        )
+        self.assertEqual(
+            normalize_mcq_stem("12) Which sign indicates weakness?"),
+            "which sign indicates weakness",
+        )
+
     def test_no_sqlite_in_requirements(self) -> None:
         reqs = (ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
         self.assertNotIn("sqlite", reqs)

@@ -112,7 +112,7 @@ class McqBase(BaseModel):
 
 
 class McqCreate(McqBase):
-    pass
+    allow_duplicate: bool = False
 
 
 class McqUpdate(BaseModel):
@@ -180,6 +180,8 @@ class PdfImportItem(BaseModel):
 
     difficulty: DifficultyLevel = DifficultyLevel.MEDIUM
     status: McqStatus = McqStatus.PUBLISHED
+    selected: bool = True
+    allow_duplicate: bool = False
 
 
 class PdfBulkImportRequest(BaseModel):

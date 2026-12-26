@@ -18,6 +18,7 @@ from app.services.image_storage import upload_image_to_supabase
 from app.services.pdf_extractor import extract_text_from_pdf, is_ocr_available
 from app.utils.audit import log_audit
 from app.utils.deps import require_editor_or_admin
+from app.utils.text_normalize import normalize_mcq_stem
 
 router = APIRouter(prefix="/api/pdf", tags=["pdf"])
 
@@ -100,6 +101,18 @@ async def extract_pdf_mcqs(
         cats = db.scalars(select(Category).order_by(Category.display_order)).all()
         slug_to_id = {c.slug: c.id for c in cats}
         parsed_mcqs = parse_mcqs_from_text(extraction.full_text, slug_to_id)
+        existing_stems = {
+            stem
+            for question_text in db.scalars(select(MCQ.question_text)).all()
+            if (stem := normalize_mcq_stem(question_text))
+        }
+        batch_stems: set[str] = set()
+        for item in parsed_mcqs:
+            stem = normalize_mcq_stem(item["question_text"])
+            item["is_duplicate"] = bool(stem and (stem in existing_stems or stem in batch_stems))
+            if stem:
+                batch_stems.add(stem)
+
         question_pages: dict[int, deque[int]] = defaultdict(deque)
         for page_number, page_text in enumerate(extraction.page_texts, start=1):
             for question_number in question_numbers_from_text(page_text):
@@ -194,9 +207,27 @@ def import_staged_mcqs(
         raise HTTPException(status_code=400, detail="No MCQs selected for import.")
 
     valid_cat_ids = set(db.scalars(select(Category.id)).all())
+    existing_stems = {
+        stem
+        for question_text in db.scalars(select(MCQ.question_text)).all()
+        if (stem := normalize_mcq_stem(question_text))
+    }
+    batch_stems = set(existing_stems)
     imported = 0
+    skipped_duplicates = 0
 
     for item in payload.items:
+        stem = normalize_mcq_stem(item.question_text)
+        is_duplicate = bool(stem and stem in batch_stems)
+        if stem:
+            batch_stems.add(stem)
+        if not item.selected:
+            if is_duplicate:
+                skipped_duplicates += 1
+            continue
+        if is_duplicate and not item.allow_duplicate:
+            skipped_duplicates += 1
+            continue
         if item.category_id not in valid_cat_ids:
             continue
         cleaned_opts = {
@@ -244,5 +275,6 @@ def import_staged_mcqs(
     return {
         "upload_id": upload.id,
         "imported_count": imported,
+        "skipped_duplicates": skipped_duplicates,
         "total_imported_from_pdf": upload.imported_mcq_count,
     }
