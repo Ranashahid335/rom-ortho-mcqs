@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import ast
 import base64
 import json
 import os
+import re
 from typing import Optional
 import httpx
 from app.config import get_settings
@@ -36,7 +38,14 @@ def _extract_json_obj(raw: str) -> dict:
     end = s.rfind("}")
     if start != -1 and end != -1 and end > start:
         s = s[start : end + 1]
-    data = json.loads(s)
+    try:
+        data = json.loads(s)
+    except Exception:
+        cleaned = re.sub(r",\s*([}\]])", r"\1", s)
+        try:
+            data = json.loads(cleaned)
+        except Exception:
+            data = ast.literal_eval(cleaned)
     if not isinstance(data, dict):
         raise ValueError("Expected JSON object")
     return data
@@ -54,10 +63,18 @@ def _complete_gemini(api_key: str, system_prompt: str, user_prompt: str, image_u
         except Exception:
             pass
 
+    gen_cfg: dict = {
+        "responseMimeType": "application/json",
+        "temperature": 0.2,
+        "maxOutputTokens": 2048,
+    }
+    if "2.5" in model:
+        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+
     payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": parts}],
-        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
+        "generationConfig": gen_cfg,
     }
     host = "generativelanguage." + "googleapis.com"
     url = f"https://{host}/v1beta/models/{model}:generateContent?key={api_key}"
@@ -72,12 +89,17 @@ def _complete_gemini(api_key: str, system_prompt: str, user_prompt: str, image_u
     if res.status_code >= 400:
         raise AIError(f"Gemini request failed ({res.status_code}): {res.text[:140]}", 502)
 
+    body = res.json()
     try:
-        cand_parts = res.json()["candidates"][0]["content"]["parts"]
+        cand = body["candidates"][0]
+        cand_parts = cand.get("content", {}).get("parts", [])
         raw_text = "".join(p.get("text", "") for p in cand_parts if not p.get("thought"))
+        if not raw_text:
+            raw_text = "".join(p.get("text", "") for p in cand_parts)
         return _extract_json_obj(raw_text)
     except Exception as exc:
-        raise AIError("The AI provider returned an unreadable response. Please try again.", 502) from exc
+        reason = body.get("candidates", [{}])[0].get("finishReason", "UNKNOWN")
+        raise AIError(f"Unreadable Gemini JSON (finishReason={reason}). Please try again.", 502) from exc
 
 def _complete_openai(api_key: str, system_prompt: str, user_prompt: str, image_url: Optional[str]) -> dict:
     model = getattr(get_settings(), "openai_model", "gpt-4o-mini")
