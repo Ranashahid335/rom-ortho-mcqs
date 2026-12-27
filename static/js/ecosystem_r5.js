@@ -419,3 +419,24 @@ Object.assign(window.R5Ecosystem, {
     scanExplanations();
   });
 })();
+
+(() => {
+  const ensureR5Mounted = () => {
+    const shell = document.getElementById("app-shell");
+    if (!shell || shell.classList.contains("hidden")) return;
+    let root = document.getElementById("r5-ecosystem-root");
+    if (!root) {
+      root = document.createElement("div");
+      root.id = "r5-ecosystem-root";
+      root.style.cssText = "margin:16px auto 96px auto;max-width:960px;padding:0 14px;";
+      const mainArea = shell.querySelector("main, .main-content, .content, #view-home") || shell;
+      mainArea.appendChild(root);
+    }
+    if (!root.dataset.r5Mounted && window.R5Ecosystem) {
+      root.dataset.r5Mounted = "1";
+      window.R5Ecosystem.renderHub("r5-ecosystem-root");
+    }
+  };
+  setInterval(ensureR5Mounted, 800);
+  document.addEventListener("DOMContentLoaded", ensureR5Mounted);
+})();
