@@ -278,12 +278,17 @@ window.ROMDashboardV2 = (() => {
   const boot = () => {
     const shell = document.getElementById("app-shell");
     if (!shell || shell.classList.contains("hidden")) return;
-    const homeView = document.getElementById("view-home") || shell.querySelector("main, .main-content, [data-view='home']") || shell;
 
-    // Hide duplicate flat category grid if present so only our unified expandable Category->Topic tree shows
-    homeView.querySelectorAll("section, div").forEach(el => {
-      if (!el.closest("#rom-premium-home") && /Orthopaedic Categories/i.test(el.querySelector("h2, h3, strong")?.textContent || "")) {
-        el.style.display = "none";
+    // Locate the 4 KPI cards grid ("Saved Bookmarks") so we insert right below it
+    const kpiCard = Array.from(shell.querySelectorAll("div, section")).find(
+      el => el.children.length >= 2 && /Saved Bookmarks/i.test(el.textContent || "") && /MCQs Practiced/i.test(el.textContent || "")
+    );
+    const hostParent = (kpiCard && kpiCard.parentElement) || document.getElementById("view-home") || shell.querySelector("main") || shell;
+
+    // Hide the duplicate flat category section if present
+    Array.from(hostParent.children).forEach(ch => {
+      if (ch.id !== "rom-premium-home" && /Basic Science & Biomechanics/i.test(ch.textContent || "") && !/MCQs Practiced/i.test(ch.textContent || "")) {
+        ch.style.display = "none";
       }
     });
 
@@ -292,12 +297,11 @@ window.ROMDashboardV2 = (() => {
       div.id = "rom-premium-home";
       div.className = "rom-v2-wrap";
       div.style.cssText = "width:100%;max-width:960px;margin:12px auto;padding:0;box-sizing:border-box;";
-      const r7 = document.getElementById("r7-specialized-root");
-      if (r7 && r7.parentElement === homeView) homeView.insertBefore(div, r7);
-      else homeView.appendChild(div);
+      if (kpiCard && kpiCard.nextSibling) hostParent.insertBefore(div, kpiCard.nextSibling);
+      else hostParent.appendChild(div);
     }
 
-    const stats = document.getElementById("view-stats");
+    const stats = document.getElementById("view-stats") || Array.from(shell.querySelectorAll("section, div")).find(el => /Performance Analytics/i.test(el.querySelector("h1,h2,h3")?.textContent || ""));
     if (stats && !document.getElementById("rom-premium-stats")) {
       const sdiv = document.createElement("div");
       sdiv.id = "rom-premium-stats";
