@@ -278,35 +278,19 @@ window.ROMDashboardV2 = (() => {
   const boot = () => {
     const shell = document.getElementById("app-shell");
     if (!shell || shell.classList.contains("hidden")) return;
-    const mainEl = shell.querySelector("main");
-    if (!mainEl) return;
 
-    // Guarantee <main> never shrinks into a narrow column
-    mainEl.style.flex = "1 1 100%";
-    mainEl.style.minWidth = "0";
-    mainEl.style.width = "100%";
-
-    // Find the Home view container INSIDE <main> (never #app-shell)
-    const homeView = document.getElementById("view-home") || mainEl.firstElementChild || mainEl;
-
-    if (!document.getElementById("rom-premium-home")) {
+    const r7 = document.getElementById("r7-specialized-root");
+    if (!document.getElementById("rom-premium-home") && r7 && r7.parentNode) {
       const div = document.createElement("div");
       div.id = "rom-premium-home";
       div.className = "rom-v2-wrap";
-      div.style.cssText = "width:100%;max-width:960px;margin:12px auto;padding:0;box-sizing:border-box;";
-      homeView.appendChild(div);
+      div.style.cssText = "width:100%;max-width:960px;margin:14px auto;padding:0 14px;box-sizing:border-box;";
+      r7.parentNode.insertBefore(div, r7);
     }
 
-    // Move R7, R5, R8 inside homeView so #app-shell has zero extra flex children
-    ["r7-specialized-root", "r5-ecosystem-root", "r8-admin-root"].forEach(id => {
-      const el = document.getElementById(id);
-      if (el && el.parentElement === shell) {
-        el.style.cssText = "width:100%;max-width:960px;margin:12px auto;padding:0;box-sizing:border-box;";
-        homeView.appendChild(el);
-      }
-    });
-
-    const stats = document.getElementById("view-stats");
+    const stats = document.getElementById("view-stats") || Array.from(shell.querySelectorAll("section, div")).find(
+      el => el.parentElement !== shell && /Performance Analytics|Overview/i.test(el.querySelector("h1,h2,h3")?.textContent || "") && el.id === "view-stats"
+    );
     if (stats && !document.getElementById("rom-premium-stats")) {
       const sdiv = document.createElement("div");
       sdiv.id = "rom-premium-stats";
@@ -315,7 +299,7 @@ window.ROMDashboardV2 = (() => {
       stats.prepend(sdiv);
     }
 
-    if (!shell.dataset.romV2Init) {
+    if (document.getElementById("rom-premium-home") && !shell.dataset.romV2Init) {
       shell.dataset.romV2Init = "1";
       window.ROMDashboardV2.refresh();
     }
