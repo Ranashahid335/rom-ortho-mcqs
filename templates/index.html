@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
 
-  <link rel="stylesheet" href="/static/css/styles.css?v=17" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=18" />
 </head>
 <body>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
@@ -215,7 +215,8 @@
 
       <main class="content" id="view-root">
         <!-- Rendered dynamically by app.js -->
-      </main>
+        <div id="r5-ecosystem-root" class="container" style="margin-top:16px;padding-bottom:84px;"></div>
+</main>
     </div>
 
     <!-- Bottom Navigation (Mobile / Android APK feel) -->
@@ -257,11 +258,10 @@
     </div>
   </div>
 
-  <script src="/static/js/learning.js?v=17"></script>
-  <script src="/static/js/analytics_r4.js?v=17"></script>
-  <script src="/static/js/app.js?v=17" defer></script>
-  <div id="r5-ecosystem-root" class="container" style="margin-top:16px;"></div>
-  <script src="/static/js/ecosystem_r5.js?v=17"></script>
+  <script src="/static/js/learning.js?v=18"></script>
+  <script src="/static/js/analytics_r4.js?v=18"></script>
+  <script src="/static/js/app.js?v=18" defer></script>
+  <script src="/static/js/ecosystem_r5.js?v=18"></script>
   <script>document.addEventListener("DOMContentLoaded",()=>{const s=document.getElementById("app-shell");const run=()=>{if(s&&!s.classList.contains("hidden")&&window.R5Ecosystem&&!s.dataset.r5Init){s.dataset.r5Init="1";R5Ecosystem.renderHub();}};if(s){new MutationObserver(run).observe(s,{attributes:true,attributeFilter:["class"]});run();}});</script>
 </body>
 </html>

@@ -290,7 +290,7 @@ def start_faculty_exam(exam_id: str, db: Session = Depends(get_db), user=Depends
         sub = FacultyExamSubmission(exam_id=exam_id, user_id=uid, total_questions=len(exam.mcq_ids))
         db.add(sub)
         db.commit()
-    mcqs = db.execute(text("SELECT id, question, options, image_url FROM mcqs WHERE id = ANY(:ids)"), {"ids": exam.mcq_ids}).mappings().all()
+    mcqs = db.execute(text("SELECT id, question_text AS question, options, question_image_url AS image_url FROM mcqs WHERE id = ANY(:ids)"), {"ids": exam.mcq_ids}).mappings().all()
     return {"exam": {"id": exam.id, "title": exam.title, "duration_minutes": exam.duration_minutes}, "mcqs": [dict(m) for m in mcqs]}
 
 @router.post("/faculty-exams/{exam_id}/submit")
@@ -416,7 +416,7 @@ def start_group_practice(group_id: str, collection_id: str, db: Session = Depend
     if not shared:
         raise HTTPException(404, "Collection not shared in this group")
     rows = db.execute(text("""
-        SELECT m.id, m.question, m.options, m.correct_option, m.explanation, m.image_url
+        SELECT m.id, m.question_text AS question, m.options, m.correct_option, m.explanation, m.question_image_url AS image_url
         FROM user_collection_items uci
         JOIN mcqs m ON m.id = uci.mcq_id
         WHERE uci.collection_id = :c
