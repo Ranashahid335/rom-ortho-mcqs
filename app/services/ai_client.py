@@ -1,81 +1,115 @@
-"""Server-side client for an OpenAI-compatible chat completions API.
-
-The API key stays in this process: it is never returned, logged, or included in errors.
-"""
-
 from __future__ import annotations
 
+import base64
 import json
-import logging
+import os
 from typing import Optional
-
 import httpx
-
 from app.config import get_settings
-
-logger = logging.getLogger("rom.ai")
 
 
 class AIError(Exception):
-    def __init__(self, message: str, status_code: int = 502) -> None:
+    def __init__(self, message: str, status_code: int = 502):
         super().__init__(message)
         self.status_code = status_code
 
 
+def _gemini_key() -> str:
+    return (os.getenv("GEMINI_API_KEY") or getattr(get_settings(), "gemini_api_key", "") or "").strip()
+
+
+def _openai_key() -> str:
+    return (os.getenv("OPENAI_API_KEY") or getattr(get_settings(), "openai_api_key", "") or "").strip()
+
+
 def is_configured() -> bool:
-    return bool(get_settings().openai_api_key.strip())
+    return bool(_gemini_key() or _openai_key())
 
 
-def complete_json(system: str, user: str, image_url: Optional[str] = None) -> dict:
-    """Return the model's reply parsed as a JSON object."""
-    settings = get_settings()
-    if not is_configured():
-        raise AIError(
-            "The AI assistant is not configured. An administrator must set OPENAI_API_KEY on the server.",
-            503,
-        )
-    content: object = user
-    if image_url and image_url.lower().startswith("https://"):
-        content = [
-            {"type": "text", "text": user},
-            {"type": "image_url", "image_url": {"url": image_url}},
-        ]
+def complete_json(system_prompt: str, user_prompt: str, image_url: Optional[str] = None) -> dict:
+    g_key = _gemini_key()
+    if g_key:
+        return _complete_gemini(g_key, system_prompt, user_prompt, image_url)
+    o_key = _openai_key()
+    if o_key:
+        return _complete_openai(o_key, system_prompt, user_prompt, image_url)
+    raise AIError("AI provider is not configured on the server.", 503)
+
+
+def _complete_gemini(api_key: str, system_prompt: str, user_prompt: str, image_url: Optional[str]) -> dict:
+    model = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+    parts: list[dict] = [{"text": user_prompt}]
+    if image_url:
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                img_res = client.get(image_url)
+                if img_res.status_code == 200:
+                    mime = img_res.headers.get("content-type", "image/jpeg").split(";")[0]
+                    parts.append({"inlineData": {"mimeType": mime, "data": base64.b64encode(img_res.content).decode()}})
+        except Exception:
+            pass
+
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
+    }
+    url = f"https://googleapis.com{model}:generateContent?key={api_key}"
     try:
-        response = httpx.post(
-            f"{settings.openai_base_url.rstrip('/')}/chat/completions",
-            headers={"Authorization": f"Bearer {settings.openai_api_key.strip()}"},
-            json={
-                "model": settings.openai_model,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": content},
-                ],
-                "response_format": {"type": "json_object"},
-            },
-            timeout=settings.ai_timeout_seconds,
-        )
-    except httpx.TimeoutException as exc:
-        raise AIError("The AI provider took too long to respond. Please try again.", 504) from exc
+        with httpx.Client(timeout=45.0) as client:
+            res = client.post(url, json=payload)
     except httpx.HTTPError as exc:
-        logger.warning("AI provider request failed: %s", type(exc).__name__)
-        raise AIError("Could not reach the AI provider.") from exc
+        raise AIError("Could not reach Gemini AI service. Please try again.", 502) from exc
 
-    if response.status_code >= 400:
-        # Provider error bodies can echo parts of the key, so only the status is logged.
-        logger.warning("AI provider returned HTTP %s", response.status_code)
-        if response.status_code in (401, 403):
-            raise AIError("The AI provider rejected the server's API key.")
-        if response.status_code == 429:
-            raise AIError("The AI provider's rate or quota limit was reached. Try again later.", 429)
-        raise AIError(f"The AI provider returned an error (HTTP {response.status_code}).")
+    if res.status_code == 429:
+        raise AIError("The AI provider's rate or quota limit was reached. Try again shortly.", 429)
+    if res.status_code >= 400:
+        raise AIError(f"Gemini request failed ({res.status_code}). Check GEMINI_API_KEY.", 502)
 
     try:
-        text = response.json()["choices"][0]["message"]["content"].strip()
-        if text.startswith("```"):
-            text = text.strip("`").removeprefix("json").strip()
-        data = json.loads(text)
-    except (KeyError, IndexError, TypeError, AttributeError, ValueError) as exc:
-        raise AIError("The AI provider returned an unreadable response. Please try again.") from exc
+        raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        if raw_text.startswith("```"):
+            raw_text = raw_text.strip("`").removeprefix("json").strip()
+        data = json.loads(raw_text)
+    except Exception as exc:
+        raise AIError("The AI provider returned an unreadable response. Please try again.", 502) from exc
     if not isinstance(data, dict):
-        raise AIError("The AI provider returned an unreadable response. Please try again.")
+        raise AIError("The AI provider returned an unreadable response. Please try again.", 502)
+    return data
+
+
+def _complete_openai(api_key: str, system_prompt: str, user_prompt: str, image_url: Optional[str]) -> dict:
+    model = getattr(get_settings(), "openai_model", "gpt-4o-mini")
+    content: list[dict] = [{"type": "text", "text": user_prompt}]
+    if image_url:
+        content.append({"type": "image_url", "image_url": {"url": image_url}})
+    payload = {
+        "model": model,
+        "response_format": {"type": "json_object"},
+        "temperature": 0.2,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": content},
+        ],
+    }
+    try:
+        with httpx.Client(timeout=45.0) as client:
+            res = client.post(
+                "https://openai.com",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json=payload,
+            )
+    except httpx.HTTPError as exc:
+        raise AIError("Could not reach OpenAI service. Please try again.", 502) from exc
+    if res.status_code == 429:
+        raise AIError("The AI provider's rate or quota limit was reached. Try again later.", 429)
+    if res.status_code >= 400:
+        raise AIError(f"OpenAI request failed ({res.status_code}).", 502)
+    try:
+        raw_text = res.json()["choices"][0]["message"]["content"].strip()
+        data = json.loads(raw_text)
+    except Exception as exc:
+        raise AIError("The AI provider returned an unreadable response. Please try again.", 502) from exc
+    if not isinstance(data, dict):
+        raise AIError("The AI provider returned an unreadable response. Please try again.", 502)
     return data
