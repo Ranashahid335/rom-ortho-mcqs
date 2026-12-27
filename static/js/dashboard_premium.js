@@ -297,6 +297,14 @@ window.ROMDashboardV2 = (() => {
         }
       });
 
+      // Hide duplicate flat category grid (#category-grid / .category-grid)
+      ["category-grid", "categories-grid", "home-categories"].forEach(function(cid) {
+        var g = document.getElementById(cid);
+        if (g) g.style.display = "none";
+      });
+      homePanel.querySelectorAll(".category-grid, .categories-list").forEach(function(g) {
+        if (!g.closest("#rom-premium-home")) g.style.display = "none";
+      });
       if (!document.getElementById("rom-premium-home")) {
         var div = document.createElement("div");
         div.id = "rom-premium-home";

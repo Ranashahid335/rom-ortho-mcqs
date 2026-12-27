@@ -76,6 +76,11 @@ def get_premium_dashboard(
                     prac.append({"id": r.id, "mcq_id": r.mcq_id, "is_correct": r.is_correct, "ts": getattr(r, "answered_at", None) or getattr(r, "created_at", None)})
             except Exception:
                 db.rollback()
+    if not prac:
+        for tbl in ["user_mcq_attempts", "mcq_attempts", "practice_records", "study_attempts", "user_answers"]:
+            prac = _safe_rows(db, f"SELECT id, mcq_id, is_correct, created_at AS ts FROM {tbl} WHERE user_id = :u", {"u": uid})
+            if prac:
+                break
     for r in prac:
         events.append({"id": f"p-{r['id']}", "mcq_id": str(r["mcq_id"]), "is_correct": bool(r["is_correct"]), "ts": r.get("ts")})
 
