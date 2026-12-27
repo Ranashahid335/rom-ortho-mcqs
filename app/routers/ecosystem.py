@@ -16,6 +16,7 @@ from app.models.ecosystem import (
     DiscussionReport, FacultyExam, FacultyExamAssignment, FacultyExamSubmission,
     McqDiscussion, ResidentProfile, StudyGroup, StudyGroupCollection, StudyGroupMember
 )
+from app.utils.audit import log_audit
 from app.utils.deps import UserRole, get_current_user
 
 router = APIRouter(prefix="/api/r5", tags=["R5 Ecosystem & Faculty Exams"])
@@ -250,6 +251,7 @@ def create_faculty_exam(payload: FacultyExamIn, db: Session = Depends(get_db), u
     for g in set(payload.group_ids):
         db.add(FacultyExamAssignment(exam_id=exam.id, target_type="GROUP", target_id=g))
     db.commit()
+    log_audit(db, action="faculty_exam_published", actor=user, target_type="faculty_exam", target_id=exam.id, details={"title": exam.title})
     return {"id": exam.id}
 
 @router.get("/faculty-exams")
