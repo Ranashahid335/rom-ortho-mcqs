@@ -134,3 +134,19 @@ in the Supabase SQL Editor. It is additive and safe to rerun: it creates topic,
 version, and report tables; adds nullable MCQ metadata and publication audit
 columns; and inserts only the missing General Orthopaedics category. Existing
 categories, questions, examination attempts, and image URLs are retained.
+
+## R6 AI Orthopaedic Learning Assistant
+
+Set `OPENAI_API_KEY` on the server to enable it (optionally `OPENAI_BASE_URL`,
+`OPENAI_MODEL`, `AI_DAILY_LIMIT`). The key is never sent to the browser.
+
+Run [`migrations/005_ai_assistant.sql`](migrations/005_ai_assistant.sql) against
+`DATABASE_URL` before deploying. It only adds `ai_generations` and `ai_suggestions`.
+
+- **Study tools** appear wherever an answered MCQ is reviewed. They are blocked while
+  the question is part of your in-progress timed or faculty exam.
+- **Editorial tools** (Editor / Super Admin) in the MCQ Bank flag ambiguous questions,
+  possible wrong keys and missing references; PDF Import can check extracted questions.
+- AI never writes to an MCQ by itself. A suggestion is saved only when an editor ticks
+  the confirmation and approves it, through the normal versioned edit path (an
+  Authorized Editor's change goes back to the publication review queue).

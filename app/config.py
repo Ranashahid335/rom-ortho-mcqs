@@ -49,6 +49,14 @@ class Settings(BaseSettings):
     ocr_dpi: int = 250
     ocr_max_pages: int = 60
 
+    # R6 AI assistant (server-side only; never sent to the browser).
+    # Any OpenAI-compatible chat completions provider works.
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = "gpt-4o-mini"
+    ai_timeout_seconds: int = 90
+    ai_daily_limit: int = 100  # AI requests per user per 24 hours
+
     # CORS
     cors_origins: str = "*"
 

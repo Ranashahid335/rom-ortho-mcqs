@@ -758,7 +758,8 @@
               ${clinicalImage(q.explanation_image_url, "Explanation image")}
               ${q.reference ? `<div class="explanation-ref">Reference: ${esc(q.reference)}</div>` : ""}
               ${Object.entries(q.option_explanations || {}).filter(([, text]) => text).map(([key, text]) => `<div class="option-rationale"><strong>${esc(key)} rationale:</strong> ${esc(text)}</div>`).join("")}
-            </div>`
+            </div>
+            <div data-ai-mcq="${esc(q.id)}"></div>`
               : ""
           }
 
@@ -1175,7 +1176,7 @@
               )
               .join("")}
           </div>
-          ${practice && q.feedback ? `<div class="alert ${q.feedback.is_correct ? "alert-success" : "alert-danger"}"><strong>${q.feedback.is_correct ? "Correct" : "Not quite"}</strong><div>${esc(q.feedback.explanation || "")}</div>${clinicalImage(q.feedback.explanation_image_url, "Explanation image")}${q.feedback.reference ? `<small>${esc(q.feedback.reference)}</small>` : ""}${Object.entries(q.feedback.option_explanations || {}).filter(([, text]) => text).map(([key, text]) => `<div class="option-rationale"><strong>${esc(key)} rationale:</strong> ${esc(text)}</div>`).join("")}</div>` : ""}
+          ${practice && q.feedback ? `<div class="alert ${q.feedback.is_correct ? "alert-success" : "alert-danger"}"><strong>${q.feedback.is_correct ? "Correct" : "Not quite"}</strong><div>${esc(q.feedback.explanation || "")}</div>${clinicalImage(q.feedback.explanation_image_url, "Explanation image")}${q.feedback.reference ? `<small>${esc(q.feedback.reference)}</small>` : ""}${Object.entries(q.feedback.option_explanations || {}).filter(([, text]) => text).map(([key, text]) => `<div class="option-rationale"><strong>${esc(key)} rationale:</strong> ${esc(text)}</div>`).join("")}</div><div data-ai-mcq="${esc(q.id)}"></div>` : ""}
           ${q.selected_option ? `<button type="button" class="btn-link" id="e-clear-answer">Clear selected answer</button>` : ""}
 
           <div class="q-footer">
@@ -1375,6 +1376,7 @@
                 .join("")}
             </div>
             ${(item.explanation || item.explanation_image_url || item.reference) ? `<div class="explanation-box" style="margin-top:12px;"><strong>Explanation</strong>${esc(item.explanation || "")}${clinicalImage(item.explanation_image_url, "Explanation image")}${item.reference ? `<div class="explanation-ref">${esc(item.reference)}</div>` : ""}</div>` : ""}
+            <div data-ai-mcq="${esc(item.mcq_id)}"></div>
           </div>`
           )
           .join("")}
@@ -1449,6 +1451,7 @@
         </div>
       </div>
       ${isEditorOrAdmin() ? `<div class="card review-queue-panel"><div class="section-header"><div><h3>Publication review queue</h3><p class="muted">Pending submissions require approval before students can see them.</p></div><button type="button" class="btn btn-secondary btn-sm" id="bank-refresh-review">Refresh queue</button></div><div id="bank-review-queue"><span class="muted">Loading pending questions…</span></div></div>` : ""}
+      ${isEditorOrAdmin() ? `<div data-ai-editorial></div>` : ""}
       <div id="bank-results"><div class="empty-state">Loading MCQs…</div></div>
     `;
 
@@ -1494,6 +1497,13 @@
     loadBankResults();
     if (isEditorOrAdmin()) loadReviewQueue();
   }
+
+  // R6: refresh the bank after an editor approves an AI suggestion.
+  document.addEventListener("r6:mcq-updated", () => {
+    if (state.route !== "/bank" || !$("#bank-results")) return;
+    loadBankResults();
+    loadReviewQueue();
+  });
 
   async function loadReviewQueue() {
     const wrap = $("#bank-review-queue");
@@ -1566,7 +1576,8 @@
                   ${!isEditorOrAdmin() ? `<button type="button" class="btn btn-sm btn-secondary" data-report="${m.id}">Report</button>` : ""}
                   ${
                     isEditorOrAdmin()
-                      ? `<button type="button" class="btn btn-sm btn-secondary" data-versions="${m.id}">Versions</button>
+                      ? `<button type="button" class="btn btn-sm btn-secondary" data-ai-check="${m.id}">AI check</button>
+                         <button type="button" class="btn btn-sm btn-secondary" data-versions="${m.id}">Versions</button>
                          <button type="button" class="btn btn-sm btn-secondary" data-edit="${m.id}">Edit</button>
                          <button type="button" class="btn btn-sm btn-danger" data-del="${m.id}">Delete</button>`
                       : ""
@@ -1595,6 +1606,7 @@
                   ? `<div class="explanation-box" style="margin-top:10px;"><strong>Explanation:</strong> ${esc(m.explanation || "")}${clinicalImage(m.explanation_image_url, "Explanation image")}</div>`
                   : ""
               }
+              <div data-ai-mcq="${esc(m.id)}"></div>
             </div>`
             )
             .join("")}
@@ -1966,12 +1978,13 @@
         </div>
         ${(st.warnings || []).map((w) => `<div class="alert alert-warning">${esc(w)}</div>`).join("")}
         <pre id="raw-text-preview" class="hidden" style="background:var(--bg-subtle);padding:14px;border-radius:8px;max-height:260px;overflow:auto;font-family:var(--font-mono);font-size:12px;white-space:pre-wrap;margin-bottom:14px;">${esc(st.raw_text_preview || "No text extracted.")}</pre>
+        ${st.parsed_mcqs.length ? `<div data-ai-staging></div>` : ""}
         ${
           st.parsed_mcqs.length
             ? st.parsed_mcqs
                 .map(
                   (m, idx) => `
-              <div class="staging-card" data-sidx="${idx}">
+              <div class="staging-card" data-sidx="${idx}" data-answer-detected="${Boolean(m.answer_detected)}">
                 <div class="staging-head">
                   <label style="display:inline-flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;">
                     <input type="checkbox" class="st-keep" ${m.is_duplicate ? "" : "checked"} /> Question #${m.question_number || idx + 1}
