@@ -4,7 +4,7 @@ window.R5Ecosystem = (() => {
     return { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) };
   };
   const api = async (url, opts = {}) => {
-    const res = await fetch(url, { headers: hdrs(), ...opts });
+    const res = await fetch(url, { credentials: "same-origin", headers: hdrs(), ...opts });
     if (!res.ok) throw new Error(await res.text());
     return res.headers.get("content-type")?.includes("json") ? res.json() : res;
   };

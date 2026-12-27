@@ -58,9 +58,13 @@ def get_profile(db: Session = Depends(get_db), user=Depends(get_current_user)):
         db.add(prof)
         db.commit()
         db.refresh(prof)
-    stats = db.execute(text(
-        "SELECT COUNT(*) AS attempts, COALESCE(SUM(score),0) AS pts FROM exam_attempts WHERE user_id = :u"
-    ), {"u": uid}).mappings().first()
+    try:
+        stats = db.execute(text(
+            "SELECT COUNT(*) AS attempts, COALESCE(SUM(score),0) AS pts FROM exam_attempts WHERE user_id = :u"
+        ), {"u": uid}).mappings().first()
+    except Exception:
+        db.rollback()
+        stats = {"attempts": 0, "pts": 0}
     return {
         "user_id": prof.user_id, "display_name": prof.display_name, "institution": prof.institution,
         "specialty": prof.specialty, "training_level": prof.training_level, "training_year": prof.training_year,
