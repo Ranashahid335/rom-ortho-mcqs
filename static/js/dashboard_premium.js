@@ -279,23 +279,48 @@ window.ROMDashboardV2 = (() => {
     try {
       var shell = document.getElementById("app-shell");
       if (!shell || shell.classList.contains("hidden")) return;
-      var r7 = document.getElementById("r7-specialized-root");
+
+      // Find the inner scrollable content container inside #app-shell (NOT #app-shell itself)
+      var homePanel = document.getElementById("view-home") || document.getElementById("tab-home");
+      if (!homePanel) {
+        var catHeading = Array.from(shell.querySelectorAll("h1,h2,h3,strong")).find(function(h) {
+          return /Orthopaedic Categories/i.test(h.textContent || "");
+        });
+        if (catHeading) homePanel = catHeading.closest("section, .view, .tab-pane, main, div");
+      }
+      if (!homePanel || homePanel === shell) return;
+
+      // Hide the duplicate flat category grid so only our unified expandable Category->Topic tree shows
+      Array.from(homePanel.children).forEach(function(ch) {
+        if (ch.id !== "rom-premium-home" && /Orthopaedic Categories/i.test(ch.textContent || "") && !/Welcome back/i.test(ch.textContent || "")) {
+          ch.style.display = "none";
+        }
+      });
+
       if (!document.getElementById("rom-premium-home")) {
         var div = document.createElement("div");
         div.id = "rom-premium-home";
         div.className = "rom-v2-wrap";
-        div.style.cssText = "width:100%;max-width:960px;margin:14px auto;padding:0 14px;box-sizing:border-box;display:block;";
-        div.innerHTML = "<div class='card' style='padding:12px;'>Loading Premium Dashboard...</div>";
-        if (r7 && r7.parentNode) r7.parentNode.insertBefore(div, r7);
-        else shell.appendChild(div);
+        div.style.cssText = "display:block;width:100%;max-width:960px;margin:14px auto;padding:0;box-sizing:border-box;";
+        homePanel.appendChild(div);
         window.ROMDashboardV2.refresh();
       }
+
+      // Move R7, R5, R8 out of #app-shell flex row and stack them vertically inside homePanel
+      ["r7-specialized-root", "r5-ecosystem-root", "r8-admin-root"].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (el && el.parentElement === shell) {
+          el.style.cssText = "display:block;width:100%;max-width:960px;margin:14px auto;padding:0;box-sizing:border-box;";
+          homePanel.appendChild(el);
+        }
+      });
+
       var stats = document.getElementById("view-stats");
       if (stats && !document.getElementById("rom-premium-stats")) {
         var sdiv = document.createElement("div");
         sdiv.id = "rom-premium-stats";
         sdiv.className = "rom-v2-wrap";
-        sdiv.style.cssText = "width:100%;max-width:960px;margin:0 auto 12px auto;padding:0;box-sizing:border-box;display:block;";
+        sdiv.style.cssText = "display:block;width:100%;max-width:960px;margin:0 auto 12px auto;padding:0;box-sizing:border-box;";
         stats.prepend(sdiv);
         window.ROMDashboardV2.refresh();
       }

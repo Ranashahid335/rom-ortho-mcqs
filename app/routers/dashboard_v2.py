@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 from app.database import get_db
+from app.models import entities as ent
 from app.models.entities import Bookmark, Category, ExamAnswer, ExamAttempt, MCQ, McqStatus, User
 from app.utils.deps import get_current_user
 
@@ -67,13 +68,14 @@ def get_premium_dashboard(
     # Merge Practice Mode answers + Exam Mode answers chronologically
     events: list[dict] = []
     prac = []
-    try:
-        from app.models.entities import PracticeAttempt
-        for r in db.scalars(select(PracticeAttempt).where(PracticeAttempt.user_id == uid)).all():
-            prac.append({"id": r.id, "mcq_id": r.mcq_id, "is_correct": r.is_correct, "ts": getattr(r, "answered_at", None) or getattr(r, "created_at", None)})
-    except Exception:
-        db.rollback()
-        prac = _safe_rows(db, "SELECT id, mcq_id, is_correct, created_at AS ts FROM practice_attempts WHERE user_id = :u", {"u": uid})
+    for cls_name in ["PracticeAttempt", "PracticeAnswer", "UserMcqAttempt", "McqAttempt"]:
+        cls = getattr(ent, cls_name, None)
+        if cls is not None:
+            try:
+                for r in db.scalars(select(cls).where(cls.user_id == uid)).all():
+                    prac.append({"id": r.id, "mcq_id": r.mcq_id, "is_correct": r.is_correct, "ts": getattr(r, "answered_at", None) or getattr(r, "created_at", None)})
+            except Exception:
+                db.rollback()
     for r in prac:
         events.append({"id": f"p-{r['id']}", "mcq_id": str(r["mcq_id"]), "is_correct": bool(r["is_correct"]), "ts": r.get("ts")})
 
