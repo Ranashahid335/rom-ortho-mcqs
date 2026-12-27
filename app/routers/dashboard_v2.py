@@ -1,4 +1,3 @@
-from app.models.entities import (
 from __future__ import annotations
 import hashlib
 from datetime import date, datetime, timezone
@@ -68,13 +67,6 @@ def get_premium_dashboard(
 
     # Merge Practice Mode answers + Exam Mode answers chronologically
     events: list[dict] = []
-    practice_rows = db.scalars(
-        select(PracticeRecord)
-        .where(PracticeRecord.user_id == uid)
-        .order_by(PracticeRecord.answered_at.asc())
-    ).all()
-    for pr in practice_rows:
-        events.append({"id": f"pr-{pr.id}", "mcq_id": str(pr.mcq_id), "is_correct": bool(pr.is_correct), "ts": getattr(pr, "answered_at", None) or getattr(pr, "created_at", None)})
     prac = []
     for cls_name in ["PracticeAttempt", "PracticeAnswer", "UserMcqAttempt", "McqAttempt"]:
         cls = getattr(ent, cls_name, None)
