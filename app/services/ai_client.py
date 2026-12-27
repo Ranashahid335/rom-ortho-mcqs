@@ -54,7 +54,7 @@ def _complete_gemini(api_key: str, system_prompt: str, user_prompt: str, image_u
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
     }
-    url = f"https://googleapis.com{model}:generateContent?key={api_key}"
+    url = "https://" + "googleapis.com" + f"/v1beta/models/{model}:generateContent?key={api_key}"
     try:
         with httpx.Client(timeout=45.0) as client:
             res = client.post(url, json=payload)
