@@ -1,0 +1,304 @@
+window.ROMDashboardV2 = (() => {
+  const api = async (url, opts = {}) => {
+    const t = localStorage.getItem("token") || localStorage.getItem("access_token") || "";
+    const res = await fetch(url, {
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) },
+      ...opts,
+    });
+    if (!res.ok) throw new Error(await res.text());
+    return res.json();
+  };
+
+  function localDateParams() {
+    const d = new Date();
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    return `local_date=${yyyy}-${mm}-${dd}&tz_offset_minutes=${d.getTimezoneOffset()}`;
+  }
+
+  function injectStyles() {
+    if (document.getElementById("rom-dash-v2-css")) return;
+    const st = document.createElement("style");
+    st.id = "rom-dash-v2-css";
+    st.textContent = `
+      .rom-v2-wrap { max-width:960px; margin:12px auto; padding:0 14px; }
+      .rom-v2-grid-2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+      .rom-v2-grid-4 { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+      @media (max-width:767px) {
+        .rom-v2-grid-2 { grid-template-columns:1fr; }
+        .rom-v2-grid-4 { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      }
+      .rom-v2-card { border-radius:10px; padding:12px 14px; margin-bottom:10px; }
+      .rom-v2-kpi { text-align:center; padding:10px 8px; border-radius:8px; border:1px solid rgba(148,163,184,0.28); }
+      .rom-v2-kpi .val { font-size:1.3rem; font-weight:700; color:#0f766e; line-height:1.2; }
+      .rom-v2-kpi .lbl { font-size:0.76rem; opacity:0.8; margin-top:3px; }
+      .rom-v2-bar { height:8px; background:rgba(148,163,184,0.25); border-radius:99px; overflow:hidden; margin:6px 0; }
+      .rom-v2-bar > span { display:block; height:100%; background:#0f766e; border-radius:99px; }
+      .rom-cat-acc { border:1px solid rgba(148,163,184,0.28); border-radius:8px; margin-bottom:8px; overflow:hidden; }
+      .rom-cat-hdr { padding:10px 12px; display:flex; justify-content:space-between; align-items:center; gap:8px; cursor:pointer; }
+      .rom-cat-body { padding:8px 12px 12px 12px; border-top:1px solid rgba(148,163,184,0.2); display:none; }
+      .rom-cat-acc.open .rom-cat-body { display:block; }
+      .rom-weak-pill { font-size:0.72rem; padding:2px 6px; border-radius:99px; background:#fee2e2; color:#991b1b; font-weight:600; }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function navTo(tabName) {
+    const btn = Array.from(document.querySelectorAll("button, a, [data-tab], [data-view]")).find(
+      el => el.textContent && el.textContent.trim().toLowerCase() === tabName.toLowerCase()
+    );
+    if (btn) btn.click();
+  }
+
+  async function launchPractice(opts = {}) {
+    navTo("Practice");
+    setTimeout(() => {
+      if (opts.categoryId) {
+        const sel = document.querySelector("#practice-category, select[name='category_id'], #view-practice select");
+        if (sel) {
+          sel.value = opts.categoryId;
+          sel.dispatchEvent(new Event("change"));
+        }
+      }
+      if (opts.mode === "incorrect") {
+        const modeSel = document.querySelector("#practice-mode, select[name='mode']");
+        if (modeSel) { modeSel.value = "incorrect"; modeSel.dispatchEvent(new Event("change")); }
+      }
+      const startBtn = Array.from(document.querySelectorAll("#view-practice button, button")).find(
+        b => /start practice/i.test(b.textContent || "")
+      );
+      if (startBtn) startBtn.click();
+    }, 180);
+  }
+
+  async function updateDailyTarget() {
+    const val = prompt("Set daily unique MCQ target (5–200):", "20");
+    const num = Number(val);
+    if (!num || num < 5 || num > 200) return;
+    await api("/api/dashboard/daily-target", { method: "POST", body: JSON.stringify({ daily_target: num }) });
+    refresh();
+  }
+
+  async function refresh() {
+    injectStyles();
+    const homeHost = document.getElementById("rom-premium-home");
+    const statsHost = document.getElementById("rom-premium-stats");
+    if (!homeHost && !statsHost) return;
+    try {
+      const data = await api(`/api/dashboard/summary?${localDateParams()}`);
+      window._romDashData = data;
+      if (homeHost) renderHome(homeHost, data);
+      if (statsHost) renderStats(statsHost, data);
+    } catch (e) {
+      if (homeHost) homeHost.innerHTML = `<div class="card rom-v2-card" style="color:#dc2626;">Dashboard load error: ${e.message}</div>`;
+    }
+  }
+
+  function renderHome(host, d) {
+    const dt = d.daily_target;
+    const cl = d.continue_learning;
+    const rev = d.revision_due;
+    const dc = d.daily_challenge;
+
+    host.innerHTML = `
+      <div class="rom-v2-grid-2">
+        <div class="card rom-v2-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>Daily MCQ Study Target</strong>
+            <button class="btn btn-sm" onclick="ROMDashboardV2.updateDailyTarget()">Target: ${dt.target}</button>
+          </div>
+          <div class="rom-v2-bar"><span style="width:${dt.percent}%"></span></div>
+          <div style="font-size:0.84rem;display:flex;justify-content:space-between;">
+            <span>Completed: <strong>${dt.completed}</strong> unique</span>
+            <span>Remaining: <strong>${dt.remaining}</strong></span>
+          </div>
+        </div>
+
+        <div class="card rom-v2-card">
+          <strong>Continue Learning</strong>
+          <p style="font-size:0.85rem;margin:6px 0;">
+            ${cl.in_progress_attempt_id
+              ? `Unfinished ${cl.in_progress_mode}: <strong>${cl.in_progress_title}</strong>`
+              : cl.last_category_name
+                ? `Last studied: <strong>${cl.last_category_name}</strong>`
+                : "Ready to start your next Orthopaedic practice block."}
+          </p>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${cl.in_progress_attempt_id
+              ? `<button class="btn btn-sm btn-primary" onclick="ROMDashboardV2.navTo('${cl.in_progress_mode === "mock" ? "Exam" : "Practice"}')">Resume Session</button>`
+              : `<button class="btn btn-sm btn-primary" onclick="ROMDashboardV2.launchPractice({categoryId:'${cl.last_category_id || ""}'})">Continue Practice</button>`}
+            <button class="btn btn-sm" onclick="ROMDashboardV2.navTo('Learn')">Revision Queue (${rev.total})</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="rom-v2-grid-2">
+        <div class="card rom-v2-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>Revision Due</strong>
+            <button class="btn btn-sm btn-primary" onclick="ROMDashboardV2.navTo('Learn')">Revise Now</button>
+          </div>
+          <div style="display:flex;gap:12px;margin-top:8px;font-size:0.86rem;">
+            <span>Total Due: <strong>${rev.total}</strong></span>
+            <span style="color:#dc2626;">Overdue: <strong>${rev.overdue}</strong></span>
+            <span>Due Today: <strong>${rev.due_today}</strong></span>
+          </div>
+        </div>
+
+        ${dc ? `
+        <div class="card rom-v2-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>${dc.title}</strong>
+            <span style="font-size:0.76rem;padding:2px 8px;border-radius:99px;background:${dc.is_completed ? "#dcfce7" : "#fef3c7"};color:${dc.is_completed ? "#166534" : "#92400e"};">
+              ${dc.is_completed ? `Completed (${dc.score}/${dc.question_count})` : `${dc.completed_count}/${dc.question_count} Done`}
+            </span>
+          </div>
+          <div style="font-size:0.82rem;opacity:0.8;margin:4px 0 8px 0;">${dc.question_count} Questions • ${dc.difficulty}</div>
+          <button class="btn btn-sm btn-primary" onclick="ROMDashboardV2.launchPractice()">Start Daily Challenge</button>
+        </div>` : ""}
+      </div>
+
+      <div class="rom-v2-grid-2">
+        <div class="card rom-v2-card">
+          <strong>Weak Areas (&lt;65% First-Attempt)</strong>
+          ${d.weak_areas.length ? d.weak_areas.map(w => `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(148,163,184,0.18);font-size:0.84rem;">
+              <span><strong>${w.topic_name}</strong> (${w.category_name}) — ${w.accuracy}% (${w.incorrect} wrong)</span>
+              <button class="btn btn-sm" onclick="ROMDashboardV2.launchPractice({categoryId:'${w.category_id}'})">Practice</button>
+            </div>`).join("") : "<p style='font-size:0.84rem;opacity:0.8;margin-top:6px;'>No weak topics flagged yet (minimum 2 attempts per topic).</p>"}
+        </div>
+
+        <div class="card rom-v2-card">
+          <strong>Personalized Recommendations</strong>
+          ${d.recommendations.map(r => `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(148,163,184,0.18);font-size:0.84rem;">
+              <span>${r.label}</span>
+              <button class="btn btn-sm btn-primary" onclick="ROMDashboardV2.runRec('${r.action}','${r.category_id || ""}')">Go</button>
+            </div>`).join("")}
+        </div>
+      </div>
+
+      <div class="rom-v2-grid-2">
+        <div class="card rom-v2-card">
+          <strong>Recent Examination Results</strong>
+          ${d.recent_exams.length ? d.recent_exams.map(e => `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(148,163,184,0.18);font-size:0.83rem;">
+              <div><strong>${e.title}</strong> (${e.total_questions} Qs)<br><span style="opacity:0.75;">${e.date ? new Date(e.date).toLocaleDateString() : ""} • ${e.status}</span></div>
+              <div style="text-align:right;"><strong>${e.percentage}%</strong><br><button class="btn btn-sm" onclick="ROMDashboardV2.navTo('Exam')">Review</button></div>
+            </div>`).join("") : "<p style='font-size:0.84rem;opacity:0.8;margin-top:6px;'>No completed examinations yet.</p>"}
+        </div>
+
+        <div class="card rom-v2-card">
+          <strong>Recently Attempted MCQs</strong>
+          ${d.recent_mcqs.length ? d.recent_mcqs.map(m => `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid rgba(148,163,184,0.18);font-size:0.82rem;">
+              <div>
+                <span>${m.is_correct ? "✅" : "❌"} ${m.question_preview}...</span><br>
+                <span style="opacity:0.75;">${m.category_name} • ${m.is_first_attempt ? "1st Attempt" : "Repeat"}</span>
+              </div>
+              <button class="btn btn-sm" onclick="ROMDashboardV2.navTo('Bank')">Explain</button>
+            </div>`).join("") : "<p style='font-size:0.84rem;opacity:0.8;margin-top:6px;'>No MCQs attempted yet.</p>"}
+        </div>
+      </div>
+
+      <div class="card rom-v2-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <strong>Orthopaedic Categories &amp; Topic Hierarchy</strong>
+          <span style="font-size:0.8rem;opacity:0.75;">Tap a category to expand topics</span>
+        </div>
+        ${d.category_hierarchy.map(c => `
+          <div class="rom-cat-acc" id="rom-cat-${c.category_id}">
+            <div class="rom-cat-hdr" onclick="document.getElementById('rom-cat-${c.category_id}').classList.toggle('open')">
+              <div>
+                <strong>${c.category_name}</strong>
+                <div style="font-size:0.78rem;opacity:0.8;">Total: ${c.total_mcqs} | Attempted: ${c.attempted_mcqs} | Unattempted: ${c.unattempted_mcqs} | 1st-Attempt Acc: <strong>${c.first_accuracy}%</strong></div>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <span style="font-size:0.8rem;font-weight:600;color:#0f766e;">${c.progress_percent}%</span>
+                <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();ROMDashboardV2.launchPractice({categoryId:'${c.category_id}'})">Practice</button>
+              </div>
+            </div>
+            <div class="rom-cat-body">
+              ${c.topics.map(t => `
+                <div style="padding:6px 0;border-bottom:1px dashed rgba(148,163,184,0.25);">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <div>
+                      <strong>${t.topic_name}</strong> ${t.is_weak ? `<span class="rom-weak-pill">Weak Topic</span>` : ""}
+                      <div style="font-size:0.76rem;opacity:0.8;">${t.attempted_mcqs}/${t.total_mcqs} attempted (${t.progress_percent}%) • 1st-Attempt Acc: ${t.first_accuracy}%</div>
+                    </div>
+                    <button class="btn btn-sm" onclick="ROMDashboardV2.launchPractice({categoryId:'${c.category_id}'})">Practice Topic</button>
+                  </div>
+                  ${t.subtopics.length > 1 ? `<div style="margin-left:12px;margin-top:4px;font-size:0.75rem;opacity:0.85;">
+                    ${t.subtopics.map(s => `<div>• ${s.subtopic_name}: ${s.attempted_mcqs}/${s.total_mcqs} (${s.first_accuracy}% 1st acc)</div>`).join("")}
+                  </div>` : ""}
+                </div>`).join("") || "<div style='font-size:0.82rem;opacity:0.75;'>No MCQs categorized here yet.</div>"}
+            </div>
+          </div>`).join("")}
+      </div>`;
+  }
+
+  function renderStats(host, d) {
+    const s = d.statistics;
+    const cards = [
+      ["Total MCQs Attempted", s.total_attempts],
+      ["Unique MCQs Attempted", s.unique_mcqs_attempted],
+      ["First-Attempt Accuracy", `${s.first_attempt_accuracy}%`],
+      ["Overall Accuracy", `${s.overall_accuracy}%`],
+      ["Mock Exams Completed", s.mock_exams_completed],
+      ["Average Exam Score", `${s.average_exam_score}%`],
+      ["Saved Bookmarks", s.saved_bookmarks],
+      ["Revision Questions Due", s.revision_questions_due],
+    ];
+    host.innerHTML = `
+      <div class="card rom-v2-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <strong>Personal Performance Overview (Real User Records)</strong>
+          <button class="btn btn-sm" onclick="ROMDashboardV2.refresh()">Refresh</button>
+        </div>
+        <div class="rom-v2-grid-4">
+          ${cards.map(([lbl, val]) => `<div class="rom-v2-kpi"><div class="val">${val}</div><div class="lbl">${lbl}</div></div>`).join("")}
+        </div>
+      </div>`;
+  }
+
+  function runRec(action, cid) {
+    if (action === "practice_category") launchPractice({ categoryId: cid });
+    else if (action === "practice_incorrect") launchPractice({ mode: "incorrect" });
+    else if (action === "open_learn") navTo("Learn");
+    else if (action === "open_exam") navTo("Exam");
+    else navTo("Practice");
+  }
+
+  return { refresh, updateDailyTarget, navTo, launchPractice, runRec };
+})();
+
+(() => {
+  const boot = () => {
+    const shell = document.getElementById("app-shell");
+    if (!shell || shell.classList.contains("hidden")) return;
+    const home = document.getElementById("view-home") || shell;
+    if (!document.getElementById("rom-premium-home")) {
+      const div = document.createElement("div");
+      div.id = "rom-premium-home";
+      div.className = "rom-v2-wrap";
+      const r7 = document.getElementById("r7-specialized-root");
+      if (r7 && r7.parentNode) r7.parentNode.insertBefore(div, r7);
+      else home.appendChild(div);
+    }
+    const stats = document.getElementById("view-stats");
+    if (stats && !document.getElementById("rom-premium-stats")) {
+      const sdiv = document.createElement("div");
+      sdiv.id = "rom-premium-stats";
+      sdiv.className = "rom-v2-wrap";
+      stats.prepend(sdiv);
+    }
+    if (!shell.dataset.romV2Init) {
+      shell.dataset.romV2Init = "1";
+      window.ROMDashboardV2.refresh();
+    }
+  };
+  setInterval(boot, 800);
+  document.addEventListener("DOMContentLoaded", boot);
+})();

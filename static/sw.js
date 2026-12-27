@@ -1,12 +1,12 @@
-const CACHE_NAME = "rom-ortho-r7-v21";
+const CACHE_NAME = "rom-ortho-inc1-v23";
 const CORE_ASSETS = [
   "/",
-  "/static/css/styles.css?v=21",
-  "/static/js/app.js?v=21",
-  "/static/js/learning.js?v=21",
-  "/static/js/analytics_r4.js?v=21",
-  "/static/js/ecosystem_r5.js?v=21",
-  "/static/js/specialized_r7.js?v=21"
+  "/static/css/styles.css?v=23",
+  "/static/js/app.js?v=23",
+  "/static/js/learning.js?v=23",
+  "/static/js/analytics_r4.js?v=23",
+  "/static/js/ecosystem_r5.js?v=23",
+  "/static/js/specialized_r7.js?v=23"
 ];
 
 self.addEventListener("install", (event) => {
