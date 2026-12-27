@@ -305,6 +305,11 @@ window.ROMDashboardV2 = (() => {
       homePanel.querySelectorAll(".category-grid, .categories-list").forEach(function(g) {
         if (!g.closest("#rom-premium-home")) g.style.display = "none";
       });
+      homePanel.querySelectorAll("div, section").forEach(function(el) {
+        if (!el.closest("#rom-premium-home") && el.children.length >= 2 && /\d+\s+MCQs/i.test(el.textContent || "") && /\d+\s+practiced/i.test(el.textContent || "") && !/Welcome back/i.test(el.textContent || "")) {
+          el.style.display = "none";
+        }
+      });
       if (!document.getElementById("rom-premium-home")) {
         var div = document.createElement("div");
         div.id = "rom-premium-home";
