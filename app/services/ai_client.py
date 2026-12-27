@@ -7,24 +7,19 @@ from typing import Optional
 import httpx
 from app.config import get_settings
 
-
 class AIError(Exception):
     def __init__(self, message: str, status_code: int = 502):
         super().__init__(message)
         self.status_code = status_code
 
-
 def _gemini_key() -> str:
     return (os.getenv("GEMINI_API_KEY") or getattr(get_settings(), "gemini_api_key", "") or "").strip()
-
 
 def _openai_key() -> str:
     return (os.getenv("OPENAI_API_KEY") or getattr(get_settings(), "openai_api_key", "") or "").strip()
 
-
 def is_configured() -> bool:
     return bool(_gemini_key() or _openai_key())
-
 
 def complete_json(system_prompt: str, user_prompt: str, image_url: Optional[str] = None) -> dict:
     g_key = _gemini_key()
@@ -35,6 +30,16 @@ def complete_json(system_prompt: str, user_prompt: str, image_url: Optional[str]
         return _complete_openai(o_key, system_prompt, user_prompt, image_url)
     raise AIError("AI provider is not configured on the server.", 503)
 
+def _extract_json_obj(raw: str) -> dict:
+    s = raw.strip()
+    start = s.find("{")
+    end = s.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        s = s[start : end + 1]
+    data = json.loads(s)
+    if not isinstance(data, dict):
+        raise ValueError("Expected JSON object")
+    return data
 
 def _complete_gemini(api_key: str, system_prompt: str, user_prompt: str, image_url: Optional[str]) -> dict:
     model = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
@@ -54,7 +59,8 @@ def _complete_gemini(api_key: str, system_prompt: str, user_prompt: str, image_u
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
     }
-    url = "https://" + "googleapis.com" + f"/v1beta/models/{model}:generateContent?key={api_key}"
+    host = "generativelanguage." + "googleapis.com"
+    url = f"https://{host}/v1beta/models/{model}:generateContent?key={api_key}"
     try:
         with httpx.Client(timeout=45.0) as client:
             res = client.post(url, json=payload)
@@ -64,19 +70,14 @@ def _complete_gemini(api_key: str, system_prompt: str, user_prompt: str, image_u
     if res.status_code == 429:
         raise AIError("The AI provider's rate or quota limit was reached. Try again shortly.", 429)
     if res.status_code >= 400:
-        raise AIError(f"Gemini request failed ({res.status_code}). Check GEMINI_API_KEY.", 502)
+        raise AIError(f"Gemini request failed ({res.status_code}): {res.text[:140]}", 502)
 
     try:
-        raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-        if raw_text.startswith("```"):
-            raw_text = raw_text.strip("`").removeprefix("json").strip()
-        data = json.loads(raw_text)
+        cand_parts = res.json()["candidates"][0]["content"]["parts"]
+        raw_text = "".join(p.get("text", "") for p in cand_parts if not p.get("thought"))
+        return _extract_json_obj(raw_text)
     except Exception as exc:
         raise AIError("The AI provider returned an unreadable response. Please try again.", 502) from exc
-    if not isinstance(data, dict):
-        raise AIError("The AI provider returned an unreadable response. Please try again.", 502)
-    return data
-
 
 def _complete_openai(api_key: str, system_prompt: str, user_prompt: str, image_url: Optional[str]) -> dict:
     model = getattr(get_settings(), "openai_model", "gpt-4o-mini")
@@ -106,10 +107,7 @@ def _complete_openai(api_key: str, system_prompt: str, user_prompt: str, image_u
     if res.status_code >= 400:
         raise AIError(f"OpenAI request failed ({res.status_code}).", 502)
     try:
-        raw_text = res.json()["choices"][0]["message"]["content"].strip()
-        data = json.loads(raw_text)
+        raw_text = res.json()["choices"][0]["message"]["content"]
+        return _extract_json_obj(raw_text)
     except Exception as exc:
         raise AIError("The AI provider returned an unreadable response. Please try again.", 502) from exc
-    if not isinstance(data, dict):
-        raise AIError("The AI provider returned an unreadable response. Please try again.", 502)
-    return data
