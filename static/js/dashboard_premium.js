@@ -278,30 +278,35 @@ window.ROMDashboardV2 = (() => {
   const boot = () => {
     const shell = document.getElementById("app-shell");
     if (!shell || shell.classList.contains("hidden")) return;
+    const mainEl = shell.querySelector("main");
+    if (!mainEl) return;
 
-    // Locate the 4 KPI cards grid ("Saved Bookmarks") so we insert right below it
-    const kpiCard = Array.from(shell.querySelectorAll("div, section")).find(
-      el => el.children.length >= 2 && /Saved Bookmarks/i.test(el.textContent || "") && /MCQs Practiced/i.test(el.textContent || "")
-    );
-    const hostParent = (kpiCard && kpiCard.parentElement) || document.getElementById("view-home") || shell.querySelector("main") || shell;
+    // Guarantee <main> never shrinks into a narrow column
+    mainEl.style.flex = "1 1 100%";
+    mainEl.style.minWidth = "0";
+    mainEl.style.width = "100%";
 
-    // Hide the duplicate flat category section if present
-    Array.from(hostParent.children).forEach(ch => {
-      if (ch.id !== "rom-premium-home" && /Basic Science & Biomechanics/i.test(ch.textContent || "") && !/MCQs Practiced/i.test(ch.textContent || "")) {
-        ch.style.display = "none";
-      }
-    });
+    // Find the Home view container INSIDE <main> (never #app-shell)
+    const homeView = document.getElementById("view-home") || mainEl.firstElementChild || mainEl;
 
     if (!document.getElementById("rom-premium-home")) {
       const div = document.createElement("div");
       div.id = "rom-premium-home";
       div.className = "rom-v2-wrap";
       div.style.cssText = "width:100%;max-width:960px;margin:12px auto;padding:0;box-sizing:border-box;";
-      if (kpiCard && kpiCard.nextSibling) hostParent.insertBefore(div, kpiCard.nextSibling);
-      else hostParent.appendChild(div);
+      homeView.appendChild(div);
     }
 
-    const stats = document.getElementById("view-stats") || Array.from(shell.querySelectorAll("section, div")).find(el => /Performance Analytics/i.test(el.querySelector("h1,h2,h3")?.textContent || ""));
+    // Move R7, R5, R8 inside homeView so #app-shell has zero extra flex children
+    ["r7-specialized-root", "r5-ecosystem-root", "r8-admin-root"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el && el.parentElement === shell) {
+        el.style.cssText = "width:100%;max-width:960px;margin:12px auto;padding:0;box-sizing:border-box;";
+        homeView.appendChild(el);
+      }
+    });
+
+    const stats = document.getElementById("view-stats");
     if (stats && !document.getElementById("rom-premium-stats")) {
       const sdiv = document.createElement("div");
       sdiv.id = "rom-premium-stats";
