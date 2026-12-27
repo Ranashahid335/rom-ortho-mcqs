@@ -17,7 +17,8 @@ class DailyTargetIn(BaseModel):
 
 def _is_pub_filter():
     return or_(
-        func.lower(func.coalesce(MCQ.publication_status, "")) == "published",
+        MCQ.publication_status.is_(None),
+        func.lower(MCQ.publication_status) == "published",
         MCQ.status == McqStatus.PUBLISHED,
     )
 
@@ -65,8 +66,13 @@ def get_premium_dashboard(
 
     # Merge Practice Mode answers + Exam Mode answers chronologically
     events: list[dict] = []
-    prac = _safe_rows(db, "SELECT id, mcq_id, is_correct, answered_at AS ts FROM practice_attempts WHERE user_id = :u", {"u": uid})
-    if not prac:
+    prac = []
+    try:
+        from app.models.entities import PracticeAttempt
+        for r in db.scalars(select(PracticeAttempt).where(PracticeAttempt.user_id == uid)).all():
+            prac.append({"id": r.id, "mcq_id": r.mcq_id, "is_correct": r.is_correct, "ts": getattr(r, "answered_at", None) or getattr(r, "created_at", None)})
+    except Exception:
+        db.rollback()
         prac = _safe_rows(db, "SELECT id, mcq_id, is_correct, created_at AS ts FROM practice_attempts WHERE user_id = :u", {"u": uid})
     for r in prac:
         events.append({"id": f"p-{r['id']}", "mcq_id": str(r["mcq_id"]), "is_correct": bool(r["is_correct"]), "ts": r.get("ts")})

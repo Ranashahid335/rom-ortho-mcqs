@@ -278,26 +278,47 @@ window.ROMDashboardV2 = (() => {
   const boot = () => {
     const shell = document.getElementById("app-shell");
     if (!shell || shell.classList.contains("hidden")) return;
-    const r7 = document.getElementById("r7-specialized-root");
+    const mainEl = shell.querySelector("main") || shell;
+    const homeView = document.getElementById("view-home") || mainEl;
+
+    // Hide duplicate old flat 15-category list inside Home so only our unified expandable Category->Topic tree shows
+    homeView.querySelectorAll("section, div").forEach(el => {
+      if (!el.closest("#rom-premium-home") && el.querySelector("h2, h3, strong")?.textContent?.includes("15 Orthopaedic Categories")) {
+        el.style.display = "none";
+      }
+    });
+
     if (!document.getElementById("rom-premium-home")) {
       const div = document.createElement("div");
       div.id = "rom-premium-home";
       div.className = "rom-v2-wrap";
-      div.style.cssText = "width:100%;max-width:960px;margin:14px auto;padding:0 14px;box-sizing:border-box;";
-      if (r7 && r7.parentNode) r7.parentNode.insertBefore(div, r7); else shell.appendChild(div);
+      div.style.cssText = "width:100%;max-width:960px;margin:12px auto;padding:0;box-sizing:border-box;";
+      homeView.appendChild(div);
     }
+
+    // Keep R7, R5, R8 stacked cleanly inside homeView full-width
+    ["r7-specialized-root", "r5-ecosystem-root", "r8-admin-root"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el && el.parentElement !== homeView) {
+        el.style.cssText = "width:100%;max-width:960px;margin:12px auto;padding:0;box-sizing:border-box;";
+        homeView.appendChild(el);
+      }
+    });
+
     const stats = document.getElementById("view-stats");
     if (stats && !document.getElementById("rom-premium-stats")) {
       const sdiv = document.createElement("div");
       sdiv.id = "rom-premium-stats";
       sdiv.className = "rom-v2-wrap";
+      sdiv.style.cssText = "width:100%;max-width:960px;margin:0 auto 12px auto;padding:0;box-sizing:border-box;";
       stats.prepend(sdiv);
     }
+
     if (!shell.dataset.romV2Init) {
       shell.dataset.romV2Init = "1";
       window.ROMDashboardV2.refresh();
     }
   };
-  setInterval(boot, 800);
+  setInterval(boot, 600);
   document.addEventListener("DOMContentLoaded", boot);
 })();
