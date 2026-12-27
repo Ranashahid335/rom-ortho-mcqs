@@ -274,36 +274,36 @@ window.ROMDashboardV2 = (() => {
   return { refresh, updateDailyTarget, navTo, launchPractice, runRec };
 })();
 
-(() => {
-  const boot = () => {
-    const shell = document.getElementById("app-shell");
-    if (!shell || shell.classList.contains("hidden")) return;
-
-    const r7 = document.getElementById("r7-specialized-root");
-    if (!document.getElementById("rom-premium-home") && r7 && r7.parentNode) {
-      const div = document.createElement("div");
-      div.id = "rom-premium-home";
-      div.className = "rom-v2-wrap";
-      div.style.cssText = "width:100%;max-width:960px;margin:14px auto;padding:0 14px;box-sizing:border-box;";
-      r7.parentNode.insertBefore(div, r7);
+(function() {
+  function mountAll() {
+    try {
+      var shell = document.getElementById("app-shell");
+      if (!shell || shell.classList.contains("hidden")) return;
+      var r7 = document.getElementById("r7-specialized-root");
+      if (!document.getElementById("rom-premium-home")) {
+        var div = document.createElement("div");
+        div.id = "rom-premium-home";
+        div.className = "rom-v2-wrap";
+        div.style.cssText = "width:100%;max-width:960px;margin:14px auto;padding:0 14px;box-sizing:border-box;display:block;";
+        div.innerHTML = "<div class='card' style='padding:12px;'>Loading Premium Dashboard...</div>";
+        if (r7 && r7.parentNode) r7.parentNode.insertBefore(div, r7);
+        else shell.appendChild(div);
+        window.ROMDashboardV2.refresh();
+      }
+      var stats = document.getElementById("view-stats");
+      if (stats && !document.getElementById("rom-premium-stats")) {
+        var sdiv = document.createElement("div");
+        sdiv.id = "rom-premium-stats";
+        sdiv.className = "rom-v2-wrap";
+        sdiv.style.cssText = "width:100%;max-width:960px;margin:0 auto 12px auto;padding:0;box-sizing:border-box;display:block;";
+        stats.prepend(sdiv);
+        window.ROMDashboardV2.refresh();
+      }
+    } catch (err) {
+      console.error("ROMDashboardV2 mount error:", err);
     }
-
-    const stats = document.getElementById("view-stats") || Array.from(shell.querySelectorAll("section, div")).find(
-      el => el.parentElement !== shell && /Performance Analytics|Overview/i.test(el.querySelector("h1,h2,h3")?.textContent || "") && el.id === "view-stats"
-    );
-    if (stats && !document.getElementById("rom-premium-stats")) {
-      const sdiv = document.createElement("div");
-      sdiv.id = "rom-premium-stats";
-      sdiv.className = "rom-v2-wrap";
-      sdiv.style.cssText = "width:100%;max-width:960px;margin:0 auto 12px auto;padding:0;box-sizing:border-box;";
-      stats.prepend(sdiv);
-    }
-
-    if (document.getElementById("rom-premium-home") && !shell.dataset.romV2Init) {
-      shell.dataset.romV2Init = "1";
-      window.ROMDashboardV2.refresh();
-    }
-  };
-  setInterval(boot, 500);
-  document.addEventListener("DOMContentLoaded", boot);
+  }
+  setInterval(mountAll, 500);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mountAll);
+  else mountAll();
 })();
