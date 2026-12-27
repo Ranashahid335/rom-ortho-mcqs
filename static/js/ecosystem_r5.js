@@ -276,3 +276,146 @@ Object.assign(window.R5Ecosystem, {
     alert("Reported to moderators.");
   }
 });
+
+Object.assign(window.R5Ecosystem, {
+  async openGroup(id) {
+    const d = await this.api(`/api/r5/groups/${id}`);
+    const det = document.getElementById("r5-group-detail");
+    det.innerHTML = `
+      <div class="card" style="padding:10px;margin-top:10px;background:#f9fafb;">
+        <h5>${d.group.name} — Members</h5>
+        ${d.members.map(m => `
+          <div style="display:flex;justify-content:space-between;padding:4px 0;">
+            <span>${m.display_name} (${m.training_level || "Resident"}) — <em>${m.status}</em></span>
+            <span>
+              ${m.status==="PENDING" ? `<button class="btn btn-sm" onclick="R5Ecosystem.actMember('${id}','${m.id}','approve')">Approve</button>` : ""}
+              ${m.role!=="OWNER" ? `<button class="btn btn-sm" onclick="R5Ecosystem.actMember('${id}','${m.id}','remove')">Remove</button>` : ""}
+            </span>
+          </div>`).join("")}
+        <hr>
+        <h5>Shared Collections & Group Practice</h5>
+        <div style="display:flex;gap:6px;margin-bottom:8px;">
+          <input id="r5-share-col-${id}" class="form-control" placeholder="Collection UUID to share">
+          <button class="btn btn-sm btn-primary" onclick="R5Ecosystem.shareCol('${id}')">Share</button>
+        </div>
+        ${d.collections.map(c => `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;">
+            <span>${c.title || c.collection_id}</span>
+            <button class="btn btn-sm btn-primary" onclick="R5Ecosystem.launchGroupPractice('${id}','${c.collection_id}')">Practice Exam</button>
+          </div>`).join("") || "<p style='font-size:0.85rem;'>No collections shared yet.</p>"}
+        <div id="r5-group-practice-box"></div>
+      </div>`;
+  },
+
+  async shareCol(gid) {
+    const cid = document.getElementById(`r5-share-col-${gid}`).value.trim();
+    if (!cid) return;
+    await this.api(`/api/r5/groups/${gid}/collections`, { method: "POST", body: JSON.stringify({ collection_id: cid }) });
+    this.openGroup(gid);
+  },
+
+  async launchGroupPractice(gid, cid) {
+    const data = await this.api(`/api/r5/groups/${gid}/practice/${cid}`, { method: "POST" });
+    window._r5PracticeMcqs = data.mcqs;
+    const box = document.getElementById("r5-group-practice-box");
+    box.innerHTML = `
+      <div class="card" style="padding:10px;margin-top:8px;background:#fff;">
+        <h6>Group Practice Session (${data.mcqs.length} MCQs)</h6>
+        ${data.mcqs.map((m, i) => `
+          <div style="margin-bottom:10px;">
+            <p><strong>Q${i+1}.</strong> ${m.question}</p>
+            ${Object.entries(m.options || {}).map(([k, v]) => `
+              <label style="display:block;"><input type="radio" name="gpq_${m.id}" value="${k}"> ${k}: ${v}</label>`).join("")}
+            <div id="gp-exp-${m.id}" style="display:none;margin-top:4px;font-size:0.85rem;color:#0f5132;"></div>
+          </div>`).join("")}
+        <button class="btn btn-sm btn-primary" onclick="R5Ecosystem.gradeGroupPractice()">Finish & Review</button>
+      </div>`;
+  },
+
+  gradeGroupPractice() {
+    let score = 0;
+    (window._r5PracticeMcqs || []).forEach(m => {
+      const sel = document.querySelector(`[name="gpq_${m.id}"]:checked`)?.value;
+      if (sel === String(m.correct_option)) score++;
+      const exp = document.getElementById(`gp-exp-${m.id}`);
+      if (exp) {
+        exp.style.display = "block";
+        exp.innerHTML = `Correct: <strong>${m.correct_option}</strong> — ${m.explanation || ""}`;
+      }
+    });
+    alert(`Group Practice Score: ${score}/${(window._r5PracticeMcqs || []).length}`);
+  },
+
+  async renderDiscussions(mcqId, targetId) {
+    const el = document.getElementById(targetId);
+    if (!el || el.dataset.loaded === mcqId) return;
+    el.dataset.loaded = mcqId;
+    const [list, prof] = await Promise.all([
+      this.api(`/api/r5/mcqs/${mcqId}/discussions`),
+      this.api("/api/r5/profile").catch(() => ({ role: "READER" }))
+    ]);
+    const isMod = ["SUPER_ADMIN", "AUTHORIZED_EDITOR"].includes(prof.role);
+    const roots = list.filter(c => !c.parent_id);
+    const replies = list.filter(c => c.parent_id);
+    el.innerHTML = `
+      <div style="margin-top:10px;border-top:1px solid #ddd;padding-top:8px;">
+        <strong>Peer Discussion (${list.length})</strong>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;">
+          <input id="disc-body-${mcqId}" class="form-control" placeholder="Add clinical insight or question...">
+          <input id="disc-ref-${mcqId}" class="form-control" placeholder="Reference (e.g., Rockwood 9e)" style="max-width:180px;">
+          <button class="btn btn-sm btn-primary" onclick="R5Ecosystem.postComment('${mcqId}','${targetId}')">Post</button>
+        </div>
+        ${roots.map(c => `
+          <div style="padding:6px;background:#f8f9fa;margin-bottom:6px;border-radius:4px;">
+            <strong>${c.author_name}</strong> ${c.is_pinned ? "📌" : ""}: ${c.body}
+            ${c.reference_citation ? `<div style="font-size:0.8rem;color:#0b5ed7;">Ref: ${c.reference_citation}</div>` : ""}
+            <div style="margin-top:4px;display:flex;gap:6px;">
+              <button class="btn btn-sm" style="font-size:0.75rem;" onclick="R5Ecosystem.replyComment('${mcqId}','${c.id}','${targetId}')">Reply</button>
+              <button class="btn btn-sm" style="font-size:0.75rem;" onclick="R5Ecosystem.reportComment('${c.id}')">Report</button>
+              ${isMod ? `<button class="btn btn-sm" style="font-size:0.75rem;" onclick="R5Ecosystem.modComment('${c.id}','pin','${mcqId}','${targetId}')">Pin</button>
+                         <button class="btn btn-sm" style="font-size:0.75rem;" onclick="R5Ecosystem.modComment('${c.id}','hide','${mcqId}','${targetId}')">Hide</button>` : ""}
+            </div>
+            ${replies.filter(r => r.parent_id === c.id).map(r => `
+              <div style="margin-left:16px;margin-top:4px;padding:4px 8px;border-left:2px solid #0b5ed7;font-size:0.9rem;">
+                <strong>${r.author_name}:</strong> ${r.body}
+              </div>`).join("")}
+          </div>`).join("")}
+      </div>`;
+  },
+
+  async replyComment(mcqId, parentId, targetId) {
+    const body = prompt("Write your reply:");
+    if (!body) return;
+    await this.api(`/api/r5/mcqs/${mcqId}/discussions`, { method: "POST", body: JSON.stringify({ body, parent_id: parentId }) });
+    document.getElementById(targetId).dataset.loaded = "";
+    this.renderDiscussions(mcqId, targetId);
+  },
+
+  async modComment(discId, action, mcqId, targetId) {
+    await this.api(`/api/r5/discussions/${discId}/moderate/${action}`, { method: "POST" });
+    document.getElementById(targetId).dataset.loaded = "";
+    this.renderDiscussions(mcqId, targetId);
+  }
+});
+
+(() => {
+  const scanExplanations = () => {
+    document.querySelectorAll("[data-mcq-id]").forEach(card => {
+      const mcqId = card.getAttribute("data-mcq-id");
+      const exp = card.querySelector(".explanation, .mcq-explanation, [id*='explanation']");
+      if (!mcqId || !exp || exp.offsetParent === null) return;
+      let slot = card.querySelector(".r5-disc-slot");
+      if (!slot) {
+        slot = document.createElement("div");
+        slot.className = "r5-disc-slot";
+        slot.id = `r5-disc-${mcqId}`;
+        exp.insertAdjacentElement("afterend", slot);
+      }
+      if (window.R5Ecosystem) window.R5Ecosystem.renderDiscussions(mcqId, slot.id);
+    });
+  };
+  document.addEventListener("DOMContentLoaded", () => {
+    new MutationObserver(scanExplanations).observe(document.body, { childList: true, subtree: true, attributes: true });
+    scanExplanations();
+  });
+})();

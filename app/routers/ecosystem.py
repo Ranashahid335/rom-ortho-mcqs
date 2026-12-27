@@ -401,3 +401,22 @@ def get_leaderboard(period: str = Query("weekly"), db: Session = Depends(get_db)
         ORDER BY total_score DESC, exams_taken DESC LIMIT 25
     """), {"since": since}).mappings().all()
     return [dict(r) for r in rows]
+
+@router.post("/groups/{group_id}/practice/{collection_id}")
+def start_group_practice(group_id: str, collection_id: str, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    uid = _uid(user)
+    me = db.query(StudyGroupMember).filter_by(group_id=group_id, user_id=uid, status="APPROVED").first()
+    if not me and not _is_faculty(user):
+        raise HTTPException(403, "Approved group membership required")
+    shared = db.query(StudyGroupCollection).filter_by(group_id=group_id, collection_id=collection_id).first()
+    if not shared:
+        raise HTTPException(404, "Collection not shared in this group")
+    rows = db.execute(text("""
+        SELECT m.id, m.question, m.options, m.correct_option, m.explanation, m.image_url
+        FROM user_collection_items uci
+        JOIN mcqs m ON m.id = uci.mcq_id
+        WHERE uci.collection_id = :c
+    """), {"c": collection_id}).mappings().all()
+    if not rows:
+        raise HTTPException(400, "No MCQs found in this collection")
+    return {"collection_id": collection_id, "mcqs": [dict(r) for r in rows]}
