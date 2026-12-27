@@ -278,22 +278,16 @@ window.ROMDashboardV2 = (() => {
   const boot = () => {
     const shell = document.getElementById("app-shell");
     if (!shell || shell.classList.contains("hidden")) return;
-    const home = document.querySelector("#view-home .main-content, #tab-home, #view-home, .content-area") || shell;
+    const home = document.getElementById("view-home") || shell;
     if (!document.getElementById("rom-premium-home")) {
       const div = document.createElement("div");
       div.id = "rom-premium-home";
       div.className = "rom-v2-wrap";
-      div.style.cssText = "width:100%;max-width:960px;margin:12px auto;padding:0 12px;box-sizing:border-box;";
-      home.appendChild(div);
+      div.style.cssText = "width:100%;flex-basis:100%;grid-column:1/-1;max-width:960px;margin:12px auto;padding:0 12px;box-sizing:border-box;";
+      const r7 = document.getElementById("r7-specialized-root");
+      if (r7 && r7.parentNode) r7.parentNode.insertBefore(div, r7);
+      else home.appendChild(div);
     }
-    ["r7-specialized-root", "r5-ecosystem-root", "r8-admin-root"].forEach(id => {
-      const el = document.getElementById(id);
-      if (el && el.parentElement === shell) {
-        el.style.width = "100%";
-        el.style.boxSizing = "border-box";
-        home.appendChild(el);
-      }
-    });
     const stats = document.getElementById("view-stats");
     if (stats && !document.getElementById("rom-premium-stats")) {
       const sdiv = document.createElement("div");
