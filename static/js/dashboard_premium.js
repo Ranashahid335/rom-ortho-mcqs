@@ -278,12 +278,11 @@ window.ROMDashboardV2 = (() => {
   const boot = () => {
     const shell = document.getElementById("app-shell");
     if (!shell || shell.classList.contains("hidden")) return;
-    const mainEl = shell.querySelector("main") || shell;
-    const homeView = document.getElementById("view-home") || mainEl;
+    const homeView = document.getElementById("view-home") || shell.querySelector("main, .main-content, [data-view='home']") || shell;
 
-    // Hide duplicate old flat 15-category list inside Home so only our unified expandable Category->Topic tree shows
+    // Hide duplicate flat category grid if present so only our unified expandable Category->Topic tree shows
     homeView.querySelectorAll("section, div").forEach(el => {
-      if (!el.closest("#rom-premium-home") && el.querySelector("h2, h3, strong")?.textContent?.includes("15 Orthopaedic Categories")) {
+      if (!el.closest("#rom-premium-home") && /Orthopaedic Categories/i.test(el.querySelector("h2, h3, strong")?.textContent || "")) {
         el.style.display = "none";
       }
     });
@@ -293,17 +292,10 @@ window.ROMDashboardV2 = (() => {
       div.id = "rom-premium-home";
       div.className = "rom-v2-wrap";
       div.style.cssText = "width:100%;max-width:960px;margin:12px auto;padding:0;box-sizing:border-box;";
-      homeView.appendChild(div);
+      const r7 = document.getElementById("r7-specialized-root");
+      if (r7 && r7.parentElement === homeView) homeView.insertBefore(div, r7);
+      else homeView.appendChild(div);
     }
-
-    // Keep R7, R5, R8 stacked cleanly inside homeView full-width
-    ["r7-specialized-root", "r5-ecosystem-root", "r8-admin-root"].forEach(id => {
-      const el = document.getElementById(id);
-      if (el && el.parentElement !== homeView) {
-        el.style.cssText = "width:100%;max-width:960px;margin:12px auto;padding:0;box-sizing:border-box;";
-        homeView.appendChild(el);
-      }
-    });
 
     const stats = document.getElementById("view-stats");
     if (stats && !document.getElementById("rom-premium-stats")) {
@@ -319,6 +311,6 @@ window.ROMDashboardV2 = (() => {
       window.ROMDashboardV2.refresh();
     }
   };
-  setInterval(boot, 600);
+  setInterval(boot, 500);
   document.addEventListener("DOMContentLoaded", boot);
 })();
