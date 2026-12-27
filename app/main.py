@@ -14,7 +14,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.config import get_settings
 from app.database import Base, check_db_health, get_session_factory, init_engine
-from app.routers import admin, analytics, auth, categories, exams, mcqs, pdf_upload
+from app.routers import admin, analytics, auth, categories, exams, learning, mcqs, pdf_upload
 from app.seed import seed_database
 from app.services.pdf_extractor import is_ocr_available
 
@@ -85,6 +85,7 @@ def create_app() -> FastAPI:
     application.include_router(exams.router)
     application.include_router(pdf_upload.router)
     application.include_router(analytics.router)
+    application.include_router(learning.router)
     application.include_router(admin.router)
 
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -144,6 +145,7 @@ def create_app() -> FastAPI:
         "/bank",
         "/upload",
         "/analytics",
+        "/learning",
         "/admin",
     ]
 
