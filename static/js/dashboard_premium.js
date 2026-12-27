@@ -278,15 +278,13 @@ window.ROMDashboardV2 = (() => {
   const boot = () => {
     const shell = document.getElementById("app-shell");
     if (!shell || shell.classList.contains("hidden")) return;
-    const home = document.getElementById("view-home") || shell;
-    if (!document.getElementById("rom-premium-home")) {
+    const r7 = document.getElementById("r7-specialized-root");
+    if (!document.getElementById("rom-premium-home") && r7 && r7.parentNode) {
       const div = document.createElement("div");
       div.id = "rom-premium-home";
       div.className = "rom-v2-wrap";
-      div.style.cssText = "width:100%;flex-basis:100%;grid-column:1/-1;max-width:960px;margin:12px auto;padding:0 12px;box-sizing:border-box;";
-      const r7 = document.getElementById("r7-specialized-root");
-      if (r7 && r7.parentNode) r7.parentNode.insertBefore(div, r7);
-      else home.appendChild(div);
+      div.style.cssText = "width:100%;max-width:960px;margin:14px auto;padding:0 14px;box-sizing:border-box;";
+      r7.parentNode.insertBefore(div, r7);
     }
     const stats = document.getElementById("view-stats");
     if (stats && !document.getElementById("rom-premium-stats")) {
