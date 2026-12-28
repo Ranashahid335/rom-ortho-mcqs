@@ -507,6 +507,7 @@
             </button>`
             )
             .join("")}
+  document.querySelectorAll(".progress-fill").forEach(p => { const card = p.closest("div[class]"); if (card && card.parentElement && !card.closest("#rom-premium-home")) card.parentElement.style.display = "none"; });
         </section>
       `;
 
