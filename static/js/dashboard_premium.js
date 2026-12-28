@@ -55,9 +55,23 @@ window.ROMDashboardV2 = (() => {
   async function launchPractice(opts = {}) {
     navTo("Practice");
     setTimeout(() => {
-      if (opts.categoryId) {
+      if (opts.categoryId || opts.categoryName) {
+        // Click matching category pill button in Practice Mode
+        const pills = Array.from(document.querySelectorAll("#view-practice button, #app-shell button"));
+        const targetPill = pills.find(b => {
+          const cid = b.dataset && (b.dataset.categoryId || b.dataset.id || b.value);
+          const txt = (b.textContent || "").trim();
+          return (opts.categoryId && cid === String(opts.categoryId)) ||
+                 (opts.categoryName && txt.toLowerCase().includes(opts.categoryName.toLowerCase()));
+        });
+        if (targetPill) {
+          // Deselect "All Categories" if active, then select targetPill
+          const allBtn = pills.find(b => /^all categories$/i.test((b.textContent || "").trim()));
+          if (allBtn && allBtn.classList.contains("active")) allBtn.click();
+          if (!targetPill.classList.contains("active")) targetPill.click();
+        }
         const sel = document.querySelector("#practice-category, select[name='category_id'], #view-practice select");
-        if (sel) {
+        if (sel && opts.categoryId) {
           sel.value = opts.categoryId;
           sel.dispatchEvent(new Event("change"));
         }
@@ -66,11 +80,13 @@ window.ROMDashboardV2 = (() => {
         const modeSel = document.querySelector("#practice-mode, select[name='mode']");
         if (modeSel) { modeSel.value = "incorrect"; modeSel.dispatchEvent(new Event("change")); }
       }
-      const startBtn = Array.from(document.querySelectorAll("#view-practice button, button")).find(
-        b => /start practice/i.test(b.textContent || "")
-      );
-      if (startBtn) startBtn.click();
-    }, 180);
+      setTimeout(() => {
+        const startBtn = Array.from(document.querySelectorAll("button")).find(
+          b => /^start practice$/i.test((b.textContent || "").trim())
+        );
+        if (startBtn) startBtn.click();
+      }, 120);
+    }, 220);
   }
 
   async function updateDailyTarget() {
@@ -217,7 +233,7 @@ window.ROMDashboardV2 = (() => {
               </div>
               <div style="display:flex;gap:6px;align-items:center;">
                 <span style="font-size:0.8rem;font-weight:600;color:#0f766e;">${c.progress_percent}%</span>
-                <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();ROMDashboardV2.launchPractice({categoryId:'${c.category_id}'})">Practice</button>
+                <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();ROMDashboardV2.launchPractice({categoryId:'${c.category_id}',categoryName:'${c.category_name.replace(/'/g, "\\'")}'})">Practice</button>
               </div>
             </div>
             <div class="rom-cat-body">
@@ -228,7 +244,7 @@ window.ROMDashboardV2 = (() => {
                       <strong>${t.topic_name}</strong> ${t.is_weak ? `<span class="rom-weak-pill">Weak Topic</span>` : ""}
                       <div style="font-size:0.76rem;opacity:0.8;">${t.attempted_mcqs}/${t.total_mcqs} attempted (${t.progress_percent}%) • 1st-Attempt Acc: ${t.first_accuracy}%</div>
                     </div>
-                    <button class="btn btn-sm" onclick="ROMDashboardV2.launchPractice({categoryId:'${c.category_id}'})">Practice Topic</button>
+                    <button class="btn btn-sm" onclick="ROMDashboardV2.launchPractice({categoryId:'${c.category_id}',categoryName:'${c.category_name.replace(/'/g, "\\'")}'})">Practice Topic</button>
                   </div>
                   ${t.subtopics.length > 1 ? `<div style="margin-left:12px;margin-top:4px;font-size:0.75rem;opacity:0.85;">
                     ${t.subtopics.map(s => `<div>• ${s.subtopic_name}: ${s.attempted_mcqs}/${s.total_mcqs} (${s.first_accuracy}% 1st acc)</div>`).join("")}
