@@ -462,3 +462,15 @@ window.ROMDashboardV2 = (() => {
     });
   }
   setInterval(collapseHomeCards, 350);
+
+
+  // Hide the original flat category cards (BSC, SHL, HND...) so categories never appear twice on Home
+  setInterval(function() {
+    document.querySelectorAll("#app-shell .card, #app-shell article, #app-shell div").forEach(function(el) {
+      if (el.closest("#rom-premium-home") || el.querySelector("#rom-premium-home")) return;
+      var txt = (el.textContent || "").trim();
+      if (/\b(BSC|SHL|HND|HIP|KNE|FNA|SPN|PED|TRM|ONC|SPT|INF|MET|JNT|RHB)\b/.test(txt) && /\b\d+\s+MCQs\b/.test(txt) && /\b\d+\s+practiced\b/.test(txt) && !/Welcome back/.test(txt)) {
+        el.style.display = "none";
+      }
+    });
+  }, 250);
