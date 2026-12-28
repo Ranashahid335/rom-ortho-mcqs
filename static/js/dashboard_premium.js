@@ -65,9 +65,9 @@ window.ROMDashboardV2 = (() => {
                  (opts.categoryName && txt.toLowerCase().includes(opts.categoryName.toLowerCase()));
         });
         if (targetPill) {
-          // Deselect "All Categories" if active, then select targetPill
-          const allBtn = pills.find(b => /^all categories$/i.test((b.textContent || "").trim()));
-          if (allBtn && allBtn.classList.contains("active")) allBtn.click();
+          // Click "Clear selection" first so previously selected categories (like BSC) are deselected
+          const clearBtn = pills.find(b => /clear selection/i.test((b.textContent || "").trim()));
+          if (clearBtn) clearBtn.click();
           if (!targetPill.classList.contains("active")) targetPill.click();
         }
         const sel = document.querySelector("#practice-category, select[name='category_id'], #view-practice select");

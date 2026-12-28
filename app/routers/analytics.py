@@ -289,7 +289,7 @@ def _build_r4_metrics(db: Session, user: User) -> dict[str, Any]:
     return {
         "total_published_mcqs": int(db.scalar(select(func.count(MCQ.id)).where(MCQ.status == McqStatus.PUBLISHED)) or 0),
         "total_categories": len(cats),
-        "practiced_count": total_attempted,
+        "practiced_count": len(all_mcq_ids),
         "unique_mcqs_attempted": len(seen_mcqs),
         "accuracy_percent": overall_accuracy,
         "bookmarks_count": bookmarks_count,
