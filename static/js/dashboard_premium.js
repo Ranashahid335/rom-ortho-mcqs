@@ -498,3 +498,16 @@ window.ROMDashboardV2 = (() => {
       }
     });
   }, 200);
+
+
+  var _wasHome = true;
+  setInterval(function() {
+    var topTitle = (document.querySelector("header h1, .topbar h1, .page-title, #page-title")?.textContent || "").trim();
+    var activeNav = document.querySelector(".bottom-nav .active, nav .active, [aria-current='page']");
+    var navTxt = (activeNav ? activeNav.textContent : topTitle).trim();
+    var isHome = /home|overview/i.test(navTxt) && !/practice|exam|bank|learn|stats/i.test(topTitle);
+    if (isHome && !_wasHome && window.ROMDashboardV2) {
+      window.ROMDashboardV2.refresh();
+    }
+    _wasHome = isHome;
+  }, 400);
