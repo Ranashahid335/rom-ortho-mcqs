@@ -22,7 +22,7 @@ window.ROMCurriculumInc2 = (() => {
             <strong style="font-size:1.05rem;">Orthopaedic Curriculum Pathways (FCPS • UHS • FMU)</strong>
             <span style="font-size:0.76rem;padding:2px 8px;border-radius:99px;background:#e0f2fe;color:#0369a1;">Non-Duplicating Tag Registry</span>
           </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:10px;margin-bottom:12px;">
             ${pathways.map(p => `
               <div class="card" style="padding:10px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -46,15 +46,15 @@ window.ROMCurriculumInc2 = (() => {
             ${comp.disclaimer}
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
-            <select id="inc2-prog" class="form-control" style="max-width:110px;">
+            <select id="inc2-prog" class="form-control" style="width:100%;max-width:100%;min-width:0;">
               <option value="FCPS-II">FCPS-II</option><option value="FCPS-I">FCPS-I</option><option value="UHS">UHS</option><option value="FMU">FMU</option>
             </select>
-            <select id="inc2-type" class="form-control" style="max-width:130px;">
+            <select id="inc2-type" class="form-control" style="width:100%;max-width:100%;min-width:0;">
               <option value="Mini-CEX">Mini-CEX</option><option value="DOPS">DOPS</option><option value="OSCE">OSCE</option><option value="Procedure">Procedure</option><option value="Case">Case</option>
             </select>
-            <input id="inc2-title" class="form-control" placeholder="Case / Procedure (e.g. DHS Intertrochanteric Fixation)" style="min-width:200px;flex:1;">
-            <input id="inc2-sup" class="form-control" placeholder="Supervisor (Optional)" style="max-width:160px;">
-            <input id="inc2-date" type="date" value="${today}" class="form-control" style="max-width:145px;">
+            <input id="inc2-title" class="form-control" placeholder="Case / Procedure (e.g. DHS Intertrochanteric Fixation)" style="width:100%;max-width:100%;min-width:0;">
+            <input id="inc2-sup" class="form-control" placeholder="Supervisor (Optional)" style="width:100%;max-width:100%;min-width:0;">
+            <input id="inc2-date" type="date" value="${today}" class="form-control" style="width:100%;max-width:100%;min-width:0;">
             <button class="btn btn-sm btn-primary" onclick="ROMCurriculumInc2.addLog()">+ Log Entry</button>
           </div>
           ${comp.items.slice(0, 6).map(it => `
