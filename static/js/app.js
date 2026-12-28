@@ -640,6 +640,13 @@
     });
   }
 
+  window.ROMStartCategoryPractice = function(categoryId, mode) {
+    state.practice.active = false;
+    state.practice.config.category_ids = categoryId ? [String(categoryId)] : [];
+    if (mode) state.practice.config.mode = mode;
+    startPracticeSession();
+  };
+
   async function startPracticeSession() {
     const cfg = state.practice.config;
     const params = new URLSearchParams({ count: String(cfg.count), mode: cfg.mode });

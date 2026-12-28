@@ -55,38 +55,10 @@ window.ROMDashboardV2 = (() => {
   async function launchPractice(opts = {}) {
     navTo("Practice");
     setTimeout(() => {
-      if (opts.categoryId || opts.categoryName) {
-        // Click matching category pill button in Practice Mode
-        const pills = Array.from(document.querySelectorAll("#view-practice button, #app-shell button"));
-        const targetPill = pills.find(b => {
-          const cid = b.dataset && (b.dataset.categoryId || b.dataset.id || b.value);
-          const txt = (b.textContent || "").trim();
-          return (opts.categoryId && cid === String(opts.categoryId)) ||
-                 (opts.categoryName && txt.toLowerCase().includes(opts.categoryName.toLowerCase()));
-        });
-        if (targetPill) {
-          // Click "Clear selection" first so previously selected categories (like BSC) are deselected
-          const clearBtn = pills.find(b => /clear selection/i.test((b.textContent || "").trim()));
-          if (clearBtn) clearBtn.click();
-          if (!targetPill.classList.contains("active")) targetPill.click();
-        }
-        const sel = document.querySelector("#practice-category, select[name='category_id'], #view-practice select");
-        if (sel && opts.categoryId) {
-          sel.value = opts.categoryId;
-          sel.dispatchEvent(new Event("change"));
-        }
+      if (typeof window.ROMStartCategoryPractice === "function") {
+        window.ROMStartCategoryPractice(opts.categoryId || "", opts.mode || "all");
       }
-      if (opts.mode === "incorrect") {
-        const modeSel = document.querySelector("#practice-mode, select[name='mode']");
-        if (modeSel) { modeSel.value = "incorrect"; modeSel.dispatchEvent(new Event("change")); }
-      }
-      setTimeout(() => {
-        const startBtn = Array.from(document.querySelectorAll("button")).find(
-          b => /^start practice$/i.test((b.textContent || "").trim())
-        );
-        if (startBtn) startBtn.click();
-      }, 120);
-    }, 220);
+    }, 120);
   }
 
   async function updateDailyTarget() {
