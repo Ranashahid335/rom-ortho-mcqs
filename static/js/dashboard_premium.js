@@ -487,3 +487,14 @@ window.ROMDashboardV2 = (() => {
       }
     });
   }, 200);
+
+
+  setInterval(function() {
+    document.querySelectorAll("#app-shell .progress-fill").forEach(function(pf) {
+      if (pf.closest("#rom-premium-home")) return;
+      var card = pf.closest("div[class]");
+      if (card && card.parentElement) {
+        card.parentElement.style.setProperty("display", "none", "important");
+      }
+    });
+  }, 200);
