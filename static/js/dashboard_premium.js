@@ -474,3 +474,16 @@ window.ROMDashboardV2 = (() => {
       }
     });
   }, 250);
+
+
+  setInterval(function() {
+    document.querySelectorAll("#app-shell *").forEach(function(el) {
+      if (el.closest("#rom-premium-home") || el.querySelector("#rom-premium-home")) return;
+      if (el.children.length >= 2 && el.children.length <= 6) {
+        var t = el.textContent || "";
+        if (/\b\d+\s+MCQs\b/.test(t) && /\b\d+\s+practiced\b/.test(t) && t.length < 320) {
+          el.style.setProperty("display", "none", "important");
+        }
+      }
+    });
+  }, 200);
