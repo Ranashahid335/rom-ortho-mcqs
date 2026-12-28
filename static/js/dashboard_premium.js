@@ -345,3 +345,15 @@ window.ROMDashboardV2 = (() => {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mountAll);
   else mountAll();
 })();
+
+
+  // Keep Home-only dashboard & modules hidden whenever Practice, Exam, Bank, Learn, or Stats is active
+  setInterval(function() {
+    var homeView = document.getElementById("view-home");
+    var activeNav = document.querySelector(".nav-item.active, .bottom-nav .active, [data-nav].active");
+    var isHome = homeView ? !homeView.classList.contains("hidden") : (!activeNav || /home|overview/i.test(activeNav.textContent || ""));
+    ["rom-premium-home", "rom-inc2-root", "r7-specialized-root", "r5-ecosystem-root", "r8-admin-root"].forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) el.style.display = isHome ? "block" : "none";
+    });
+  }, 250);
