@@ -410,3 +410,55 @@ window.ROMDashboardV2 = (() => {
       }
     });
   }, 300);
+
+
+  // Collapse all Home screen cards to heading-only accordions by default
+  function collapseHomeCards() {
+    var containers = ["rom-premium-home", "rom-inc2-root", "r7-specialized-root", "r5-ecosystem-root", "r8-admin-root"];
+    containers.forEach(function(cid) {
+      var root = document.getElementById(cid);
+      if (!root) return;
+      root.querySelectorAll(".card").forEach(function(card) {
+        if (card.dataset.romAccordionDone || card.closest(".rom-v2-acc-body")) return;
+        // Skip inner sub-cards inside a card that is already an accordion
+        if (card.parentElement && card.parentElement.closest(".card")) return;
+
+        var titleEl = card.querySelector("strong, h4, h5, h6");
+        if (!titleEl) return;
+        var titleText = (titleEl.textContent || "").trim();
+        if (!titleText) return;
+
+        card.dataset.romAccordionDone = "1";
+
+        // Wrap existing card children into a collapsible body
+        var bodyWrap = document.createElement("div");
+        bodyWrap.className = "rom-v2-acc-body";
+        bodyWrap.style.cssText = "display:none;margin-top:10px;padding-top:8px;border-top:1px solid rgba(148,163,184,0.22);";
+        while (card.firstChild) {
+          bodyWrap.appendChild(card.firstChild);
+        }
+
+        // Create clean heading-only toggle bar
+        var hdr = document.createElement("div");
+        hdr.style.cssText = "display:flex;justify-content:space-between;align-items:center;cursor:pointer;padding:2px 0;user-select:none;";
+        var lbl = document.createElement("strong");
+        lbl.style.fontSize = "0.96rem";
+        lbl.textContent = titleText;
+        var arrow = document.createElement("span");
+        arrow.style.cssText = "font-size:0.9rem;font-weight:700;padding:2px 6px;opacity:0.85;";
+        arrow.textContent = "▼";
+
+        hdr.appendChild(lbl);
+        hdr.appendChild(arrow);
+        hdr.onclick = function() {
+          var isOpen = bodyWrap.style.display !== "none";
+          bodyWrap.style.display = isOpen ? "none" : "block";
+          arrow.textContent = isOpen ? "▼" : "▲";
+        };
+
+        card.appendChild(hdr);
+        card.appendChild(bodyWrap);
+      });
+    });
+  }
+  setInterval(collapseHomeCards, 350);
