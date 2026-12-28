@@ -20,6 +20,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
 
   <link rel="stylesheet" href="/static/css/styles.css?v=44" />
+<style id="rom-hide-dup-cats">.cat-card, button:has(.cat-code) { display: none !important; }</style>
 </head>
 <body>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
@@ -267,7 +268,7 @@
   <script>document.addEventListener("DOMContentLoaded",()=>{const s=document.getElementById("app-shell");const r=document.getElementById("r5-ecosystem-root");const run=()=>{const loggedIn=s&&!s.classList.contains("hidden");if(r)r.style.display=loggedIn?"block":"none";if(loggedIn&&window.R5Ecosystem&&!s.dataset.r5Init){s.dataset.r5Init="1";R5Ecosystem.renderHub();}};if(s){new MutationObserver(run).observe(s,{attributes:true,attributeFilter:["class"]});run();}});</script>
   <script src="/static/js/specialized_r7.js?v=22"></script>
   <script src="/static/js/institutional_r8.js?v=22"></script>
-  <script src="/static/js/dashboard_premium.js?v=56"></script>
+  <script src="/static/js/dashboard_premium.js?v=58"></script>
   <script src="/static/js/curriculum_inc2.js?v=43"></script>
 </body>
 </html>
