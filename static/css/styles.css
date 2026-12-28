@@ -1413,7 +1413,7 @@ table.data-table {
 }
 @media (display-mode: standalone) and (max-width: 1050px) {
   html {
-    zoom: 2.2 !important;
+    zoom: 1 !important;
   }
 }
 @media (max-width: 1050px) {
