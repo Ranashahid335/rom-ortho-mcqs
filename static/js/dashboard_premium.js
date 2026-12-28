@@ -210,7 +210,7 @@ window.ROMDashboardV2 = (() => {
         </div>
         ${d.category_hierarchy.map(c => `
           <div class="rom-cat-acc" id="rom-cat-${c.category_id}">
-            <div class="rom-cat-hdr" onclick="document.getElementById('rom-cat-${c.category_id}').classList.toggle('open')">
+            <div class="rom-cat-hdr" onclick="this.parentElement.classList.toggle('open')">
               <div>
                 <strong>${c.category_name}</strong>
                 <div style="font-size:0.78rem;opacity:0.8;">Total: ${c.total_mcqs} | Attempted: ${c.attempted_mcqs} | Unattempted: ${c.unattempted_mcqs} | 1st-Attempt Acc: <strong>${c.first_accuracy}%</strong></div>
@@ -357,3 +357,40 @@ window.ROMDashboardV2 = (() => {
       if (el) el.style.display = isHome ? "block" : "none";
     });
   }, 250);
+
+
+  // Hide duplicate flat category cards on Overview & make Filter Categories collapsible in Practice Mode
+  setInterval(function() {
+    // 1. Hide old flat category cards ("2 MCQs" + "practiced") on Overview
+    document.querySelectorAll("#app-shell .card, #app-shell article, #app-shell section > div").forEach(function(card) {
+      if (card.closest("#rom-premium-home")) return;
+      var txt = card.textContent || "";
+      if (/\b\d+\s+MCQs\b/.test(txt) && /\b\d+\s+practiced\b/.test(txt) && !/MCQs Practiced/.test(txt)) {
+        card.style.display = "none";
+      }
+    });
+
+    // 2. Make "Filter Categories" in Practice Mode collapsible with ▼ arrow
+    document.querySelectorAll("#app-shell label, #app-shell div, #app-shell span, #app-shell strong").forEach(function(lbl) {
+      if (lbl.dataset.romCatFilterInit) return;
+      if (/Filter Categories/i.test(lbl.textContent || "") && lbl.children.length <= 2) {
+        var row = lbl.parentElement;
+        var pillsWrap = row && row.nextElementSibling;
+        if (row && pillsWrap && pillsWrap.querySelectorAll("button").length >= 3) {
+          lbl.dataset.romCatFilterInit = "1";
+          pillsWrap.style.display = "none";
+          var toggleBtn = document.createElement("button");
+          toggleBtn.type = "button";
+          toggleBtn.className = "btn btn-sm";
+          toggleBtn.style.cssText = "margin-left:8px;padding:2px 8px;font-weight:700;";
+          toggleBtn.textContent = "▼";
+          toggleBtn.onclick = function() {
+            var open = pillsWrap.style.display !== "none";
+            pillsWrap.style.display = open ? "none" : "flex";
+            toggleBtn.textContent = open ? "▼" : "▲";
+          };
+          row.appendChild(toggleBtn);
+        }
+      }
+    });
+  }, 300);
