@@ -330,6 +330,14 @@ def get_practice_session(
         if not bookmarked_ids:
             return {"items": [], "total": 0}
         stmt = stmt.where(MCQ.id.in_(bookmarked_ids))
+    elif mode == "revision":
+        from app.models.learning import UserMcqSpacedRepetition
+        rev_ids = list(db.scalars(
+            select(UserMcqSpacedRepetition.mcq_id).where(UserMcqSpacedRepetition.user_id == str(current_user.id))
+        ).all())
+        if not rev_ids:
+            return {"items": [], "total": 0}
+        stmt = stmt.where(MCQ.id.in_(rev_ids))
     elif mode == "incorrect":
         # Fetch MCQs where the user's most recent attempt was incorrect
         sub = db.execute(

@@ -56,7 +56,8 @@ def set_daily_target(payload: DailyTargetIn, db: Session = Depends(get_db), user
 def add_to_revision_queue(mcq_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
     from app.models.learning import UserMcqSpacedRepetition
     uid = str(user.id)
-    now = datetime.now(timezone.utc)
+    from datetime import timedelta
+    now = datetime.now(timezone.utc) - timedelta(minutes=1)
     row = db.scalars(
         select(UserMcqSpacedRepetition).where(
             UserMcqSpacedRepetition.user_id == uid,

@@ -487,24 +487,17 @@ window.ROMDashboardV2 = (() => {
 
   window.ROMQueueRevision = async function(btn) {
     try {
-      var mcqId = "";
-      var bBtn = btn && btn.parentElement && btn.parentElement.querySelector("button");
-      var m = bBtn && (bBtn.getAttribute("onclick") || "").match(/['"]([0-9a-f-]{8,})['"]/i);
-      if (m) mcqId = m[1];
-      if (!mcqId) {
-        var anyB = document.querySelector("button[onclick*='toggleBookmark']");
-        var m2 = anyB && (anyB.getAttribute("onclick") || "").match(/['"]([0-9a-f-]{8,})['"]/i);
-        if (m2) mcqId = m2[1];
-      }
-      if (!mcqId) return;
-      await api(`/api/dashboard/revision-queue/${encodeURIComponent(mcqId)}`, { method: "POST" });
-      if (btn) {
-        btn.textContent = "✓ In Revision Due";
+      var mcqId = window.__ROM_ACTIVE_MCQ_ID || "";
+      if (!mcqId) return alert("Open a question first to add it to Revision Due.");
+      var res = await api(`/api/dashboard/revision-queue/${encodeURIComponent(mcqId)}`, { method: "POST" });
+      if (res && res.queued && btn) {
+        btn.textContent = "✓ Added to Revision";
         btn.style.background = "#dcfce7";
         btn.style.color = "#166534";
+        if (window.ROMDashboardV2) window.ROMDashboardV2.refresh();
       }
     } catch (e) {
-      console.error(e);
+      alert("Could not save to Revision: " + e.message);
     }
   };
 
@@ -520,11 +513,29 @@ window.ROMDashboardV2 = (() => {
       if (el) el.style.display = isHome ? "block" : "none";
     });
 
-    // 2. Attach "↻ Add to Revision" strictly beside active MCQ's ☆ Bookmark button
+    // 2. Add "Revision Due" pill right beside "Bookmarked Only" on Configure Practice Session
+    document.querySelectorAll("button").forEach(function(b) {
+      if (/^Bookmarked Only$/i.test((b.textContent || "").trim()) && b.parentElement && !b.parentElement.querySelector(".rom-rev-mode-pill")) {
+        var rp = document.createElement("button");
+        rp.type = "button";
+        rp.className = b.className + " rom-rev-mode-pill";
+        rp.textContent = "Revision Due";
+        rp.onclick = function() {
+          b.parentElement.querySelectorAll("button").forEach(function(x) { x.classList.remove("active"); });
+          rp.classList.add("active");
+          if (typeof window.ROMStartCategoryPractice === "function") {
+            window.ROMStartCategoryPractice("", "revision");
+          }
+        };
+        b.insertAdjacentElement("afterend", rp);
+      }
+    });
+
+    // 3. Attach "↻ Add to Revision" strictly beside active MCQ's ☆ Bookmark button
     document.querySelectorAll("button").forEach(function(b) {
       if (b.closest("#p-mode-chips") || b.classList.contains("chip")) return;
       var txt = (b.textContent || "").trim();
-      if ((/^☆\s*Bookmark$/i.test(txt) || /^★\s*Bookmarked$/i.test(txt) || (b.getAttribute("onclick") || "").includes("toggleBookmark")) &&
+      if ((/^☆\s*Bookmark$/i.test(txt) || /^★\s*Bookmarked$/i.test(txt)) &&
           b.parentElement && !b.parentElement.querySelector(".rom-rev-btn")) {
         var rb = document.createElement("button");
         rb.type = "button";
