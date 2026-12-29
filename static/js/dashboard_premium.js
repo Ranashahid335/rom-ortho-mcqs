@@ -341,6 +341,13 @@ window.ROMDashboardV2 = (() => {
       var el = document.getElementById(id);
       if (el) el.style.display = isHome ? "block" : "none";
     });
+
+    document.querySelectorAll("p, span, div").forEach(function(el) {
+      if (el.children.length === 0 && /Click any specialty to launch Practice Mode/i.test((el.textContent || "").trim())) {
+        el.style.display = "none";
+      }
+    });
+
   }, 250);
 
 
