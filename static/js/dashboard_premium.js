@@ -123,7 +123,7 @@ window.ROMDashboardV2 = (() => {
         <div class="card rom-v2-card">
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <strong>Revision Due</strong>
-            <button class="btn btn-sm btn-primary" onclick="ROMDashboardV2.navTo('Learn')">Revise Now</button>
+            <button class="btn btn-sm btn-primary" onclick="ROMDashboardV2.launchPractice({mode:'revision'})">Revise Now</button>
           </div>
           <div style="display:flex;gap:12px;margin-top:8px;font-size:0.86rem;">
             <span>Total Due: <strong>${rev.total}</strong></span>
@@ -548,23 +548,30 @@ window.ROMDashboardV2 = (() => {
     });
 
     document.querySelectorAll("button").forEach(function(b) {
-      if (/^Bookmarked Only$/i.test((b.textContent || "").trim()) && b.parentElement && !b.parentElement.querySelector(".rom-rev-mode-pill")) {
+      if (/^Bookmarked Only$/i.test((b.textContent || "").trim()) && b.parentElement) {
         var wrap = b.parentElement;
-        var rp = document.createElement("button");
-        rp.type = "button";
-        rp.className = b.className.replace(/\bactive\b/g, "").trim() + " rom-rev-mode-pill";
-        rp.textContent = "Revision Due";
-        rp.onclick = function() {
-          wrap.querySelectorAll("button").forEach(function(x) { x.classList.remove("active"); });
-          rp.classList.add("active");
-          if (typeof window.ROMStartCategoryPractice === "function") {
-            window.ROMStartCategoryPractice("", "revision");
-          }
-        };
-        wrap.querySelectorAll("button").forEach(function(sib) {
-          sib.addEventListener("click", function() { rp.classList.remove("active"); });
+        var rp = wrap.querySelector(".rom-rev-mode-pill");
+        if (!rp) {
+          rp = document.createElement("button");
+          rp.type = "button";
+          rp.className = "chip rom-rev-mode-pill";
+          rp.textContent = "Revision Due";
+          rp.onclick = function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            wrap.querySelectorAll("button").forEach(function(x) { x.classList.remove("active"); });
+            rp.classList.add("active");
+            if (typeof window.ROMStartCategoryPractice === "function") {
+              window.ROMStartCategoryPractice("", "revision");
+            }
+          };
+          b.insertAdjacentElement("afterend", rp);
+        }
+        // Keep Revision Due deselected whenever any sibling mode pill is active
+        var anySibActive = Array.from(wrap.querySelectorAll("button")).some(function(x) {
+          return x !== rp && x.classList.contains("active");
         });
-        b.insertAdjacentElement("afterend", rp);
+        if (anySibActive) rp.classList.remove("active");
       }
     });
 

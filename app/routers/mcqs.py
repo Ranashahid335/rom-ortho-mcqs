@@ -339,7 +339,10 @@ def get_practice_session(
         ).all())
         if not rev_ids:
             return {"items": [], "total": 0}
-        stmt = stmt.where(MCQ.id.in_(rev_ids))
+        rows = list(db.scalars(select(MCQ).where(MCQ.id.in_(rev_ids))).all())
+        rank = {str(mid): idx for idx, mid in enumerate(rev_ids)}
+        rows.sort(key=lambda m: rank.get(str(m.id), 999999))
+        return {"items": [_serialize_mcq(m, current_user) for m in rows], "total": len(rows)}
     elif mode == "incorrect":
         # Fetch MCQs where the user's most recent attempt was incorrect
         sub = db.execute(
