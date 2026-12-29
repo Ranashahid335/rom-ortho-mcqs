@@ -333,7 +333,9 @@ def get_practice_session(
     elif mode == "revision":
         from app.models.learning import UserMcqSpacedRepetition
         rev_ids = list(db.scalars(
-            select(UserMcqSpacedRepetition.mcq_id).where(UserMcqSpacedRepetition.user_id == str(current_user.id))
+            select(UserMcqSpacedRepetition.mcq_id)
+            .where(UserMcqSpacedRepetition.user_id == str(current_user.id))
+            .order_by(desc(UserMcqSpacedRepetition.next_review_at))
         ).all())
         if not rev_ids:
             return {"items": [], "total": 0}

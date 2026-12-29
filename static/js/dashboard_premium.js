@@ -552,7 +552,7 @@ window.ROMDashboardV2 = (() => {
         var wrap = b.parentElement;
         var rp = document.createElement("button");
         rp.type = "button";
-        rp.className = b.className + " rom-rev-mode-pill";
+        rp.className = b.className.replace(/\bactive\b/g, "").trim() + " rom-rev-mode-pill";
         rp.textContent = "Revision Due";
         rp.onclick = function() {
           wrap.querySelectorAll("button").forEach(function(x) { x.classList.remove("active"); });

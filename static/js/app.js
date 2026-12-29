@@ -651,15 +651,19 @@
     startPracticeSession();
   };
 
-  window.addEventListener("popstate", function() {
+  window.addEventListener("popstate", function(e) {
     if (typeof state !== "undefined" && state.practice && state.practice.active) {
+      if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
       state.practice.active = false;
+      if (typeof navigate === "function") navigate("/practice", false);
       if (typeof renderPractice === "function") renderPractice();
-      else if (typeof navigate === "function") navigate("/practice", false);
     }
-  });
+  }, true);
 
   async function startPracticeSession() {
+    if (window.history && window.history.pushState && (!window.history.state || !window.history.state.romPracticeSession)) {
+      window.history.pushState({ romPracticeSession: true }, "", "/practice");
+    }
     const cfg = state.practice.config;
     const params = new URLSearchParams({ count: String(cfg.count), mode: cfg.mode });
     if (cfg.category_ids.length) params.set("category_ids", cfg.category_ids.join(","));
