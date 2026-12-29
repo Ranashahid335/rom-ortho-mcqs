@@ -485,10 +485,39 @@ window.ROMDashboardV2 = (() => {
   }, 200);
 
 
+  window.__ROM_PRACTICE_ITEMS = [];
+  (function() {
+    var origFetch = window.fetch;
+    window.fetch = async function(input, init) {
+      var res = await origFetch.apply(this, arguments);
+      try {
+        var url = typeof input === "string" ? input : (input && input.url) || "";
+        if (url.includes("/api/mcqs/practice")) {
+          var clone = res.clone();
+          clone.json().then(function(data) {
+            if (data && Array.isArray(data.items)) {
+              window.__ROM_PRACTICE_ITEMS = data.items;
+            }
+          }).catch(function() {});
+        }
+      } catch (e) {}
+      return res;
+    };
+  })();
+
   window.ROMQueueRevision = async function(btn) {
     try {
-      var mcqId = window.__ROM_ACTIVE_MCQ_ID || "";
-      if (!mcqId) return alert("Open a question first to add it to Revision Due.");
+      var items = window.__ROM_PRACTICE_ITEMS || [];
+      var idx = 0;
+      var counterEl = Array.from(document.querySelectorAll("*")).find(function(el) {
+        return el.children.length === 0 && /^Question\s+\d+\s*\/\s*\d+$/i.test((el.textContent || "").trim());
+      });
+      if (counterEl) {
+        var m = (counterEl.textContent || "").match(/Question\s+(\d+)/i);
+        if (m) idx = Math.max(0, parseInt(m[1], 10) - 1);
+      }
+      var mcqId = (items[idx] && items[idx].id) || (items[0] && items[0].id) || "";
+      if (!mcqId) return alert("No active MCQ found—please start a Practice session first.");
       var res = await api(`/api/dashboard/revision-queue/${encodeURIComponent(mcqId)}`, { method: "POST" });
       if (res && res.queued && btn) {
         btn.textContent = "✓ Added to Revision";
@@ -502,7 +531,6 @@ window.ROMDashboardV2 = (() => {
   };
 
   setInterval(function() {
-    // 1. Strict tab isolation: show Home widgets ONLY on Home ("/"), never on Practice/Exam/Bank/Learn/Stats
     var p = window.location.pathname || "/";
     var inSession = !!Array.from(document.querySelectorAll("button")).find(function(b) {
       return /End Session/i.test(b.textContent || "") && b.offsetParent !== null;
@@ -513,7 +541,6 @@ window.ROMDashboardV2 = (() => {
       if (el) el.style.display = isHome ? "block" : "none";
     });
 
-    // 2. Add "Revision Due" pill right beside "Bookmarked Only" on Configure Practice Session
     document.querySelectorAll("button").forEach(function(b) {
       if (/^Bookmarked Only$/i.test((b.textContent || "").trim()) && b.parentElement && !b.parentElement.querySelector(".rom-rev-mode-pill")) {
         var rp = document.createElement("button");
@@ -531,7 +558,6 @@ window.ROMDashboardV2 = (() => {
       }
     });
 
-    // 3. Attach "↻ Add to Revision" strictly beside active MCQ's ☆ Bookmark button
     document.querySelectorAll("button").forEach(function(b) {
       if (b.closest("#p-mode-chips") || b.classList.contains("chip")) return;
       var txt = (b.textContent || "").trim();

@@ -307,7 +307,7 @@ def get_practice_session(
     category_ids: Optional[str] = None,
     difficulty: Optional[DifficultyLevel] = None,
     count: int = Query(default=15, ge=1, le=100),
-    mode: str = Query(default="all", pattern="^(all|bookmarked|incorrect)$"),
+    mode: str = Query(default="all", pattern="^(all|bookmarked|incorrect|revision)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> dict:
