@@ -344,21 +344,11 @@ window.ROMDashboardV2 = (() => {
   }, 250);
 
 
-  // Hide duplicate flat category cards on Overview & make Filter Categories collapsible in Practice Mode
+  // Single clean collapsible toggle on the "Filter Categories" <label> only (no stray bottom button)
   setInterval(function() {
-    // 1. Hide old flat category cards ("2 MCQs" + "practiced") on Overview
-    document.querySelectorAll("#app-shell .card, #app-shell article, #app-shell section > div").forEach(function(card) {
-      if (card.closest("#rom-premium-home")) return;
-      var txt = card.textContent || "";
-      if (/\b\d+\s+MCQs\b/.test(txt) && /\b\d+\s+practiced\b/.test(txt) && !/MCQs Practiced/.test(txt)) {
-        card.style.display = "none";
-      }
-    });
-
-    // 2. Make "Filter Categories" in Practice Mode collapsible with ▼ arrow
-    document.querySelectorAll("#app-shell label, #app-shell div, #app-shell span, #app-shell strong").forEach(function(lbl) {
-      if (lbl.dataset.romCatFilterInit) return;
-      if (/Filter Categories/i.test(lbl.textContent || "") && lbl.children.length <= 2) {
+    document.querySelectorAll("#app-shell label").forEach(function(lbl) {
+      if (lbl.dataset.romCatFilterInit || lbl.querySelector("button")) return;
+      if (/Filter Categories/i.test((lbl.textContent || "").trim())) {
         var row = lbl.parentElement;
         var pillsWrap = row && row.nextElementSibling;
         if (row && pillsWrap && pillsWrap.querySelectorAll("button").length >= 3) {
@@ -369,7 +359,8 @@ window.ROMDashboardV2 = (() => {
           toggleBtn.className = "btn btn-sm";
           toggleBtn.style.cssText = "margin-left:8px;padding:2px 8px;font-weight:700;";
           toggleBtn.textContent = "▼";
-          toggleBtn.onclick = function() {
+          toggleBtn.onclick = function(e) {
+            e.preventDefault();
             var open = pillsWrap.style.display !== "none";
             pillsWrap.style.display = open ? "none" : "flex";
             toggleBtn.textContent = open ? "▼" : "▲";
@@ -379,7 +370,6 @@ window.ROMDashboardV2 = (() => {
       }
     });
   }, 300);
-
 
   // Collapse all Home screen cards to heading-only accordions by default
   function collapseHomeCards() {
@@ -493,3 +483,38 @@ window.ROMDashboardV2 = (() => {
       if (el) el.style.display = isHome ? "block" : "none";
     });
   }, 200);
+
+
+  window.ROMQueueRevision = async function(btn) {
+    try {
+      var mcqId = (window.state && state.practice && state.practice.items && state.practice.items[state.practice.idx] && state.practice.items[state.practice.idx].id) || "";
+      if (!mcqId) {
+        var bBtn = document.querySelector("button[onclick*='toggleBookmark']");
+        var m = bBtn && (bBtn.getAttribute("onclick") || "").match(/['"]([0-9a-f-]{8,})['"]/i);
+        if (m) mcqId = m[1];
+      }
+      if (!mcqId) return;
+      await api(`/api/dashboard/revision-queue/${encodeURIComponent(mcqId)}`, { method: "POST" });
+      if (btn) {
+        btn.textContent = "✓ Added to Revision";
+        btn.style.background = "#dcfce7";
+        btn.style.color = "#166534";
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  setInterval(function() {
+    document.querySelectorAll("button").forEach(function(b) {
+      if (/Bookmark/i.test(b.textContent || "") && b.parentElement && !b.parentElement.querySelector(".rom-rev-btn")) {
+        var rb = document.createElement("button");
+        rb.type = "button";
+        rb.className = b.className + " rom-rev-btn";
+        rb.style.marginLeft = "8px";
+        rb.textContent = "↻ Add to Revision";
+        rb.onclick = function() { window.ROMQueueRevision(rb); };
+        b.insertAdjacentElement("afterend", rb);
+      }
+    });
+  }, 300);

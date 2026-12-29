@@ -51,6 +51,38 @@ def set_daily_target(payload: DailyTargetIn, db: Session = Depends(get_db), user
         db.rollback()
     return {"daily_target": payload.daily_target}
 
+
+@router.post("/revision-queue/{mcq_id}")
+def add_to_revision_queue(mcq_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
+    uid = str(user.id)
+    try:
+        from app.models.entities import UserMcqSpacedRepetition
+        import uuid
+        row = db.scalars(
+            select(UserMcqSpacedRepetition).where(
+                UserMcqSpacedRepetition.user_id == uid,
+                UserMcqSpacedRepetition.mcq_id == mcq_id,
+            )
+        ).first()
+        now = datetime.now(timezone.utc)
+        if row:
+            row.next_review_at = now
+        else:
+            row = UserMcqSpacedRepetition(
+                id=str(uuid.uuid4()),
+                user_id=uid,
+                mcq_id=mcq_id,
+                repetitions=0,
+                interval_days=0,
+                ease_factor=2.5,
+                next_review_at=now,
+            )
+            db.add(row)
+        db.commit()
+    except Exception:
+        db.rollback()
+    return {"queued": True, "mcq_id": mcq_id}
+
 @router.get("/summary")
 def get_premium_dashboard(
     local_date: Optional[str] = Query(None),
@@ -166,10 +198,12 @@ def get_premium_dashboard(
             tn["unattempted_mcqs"] = max(0, tn["total_mcqs"] - tn["attempted_mcqs"])
             tn["first_accuracy"] = round((tn["first_correct"] / tn["attempted_mcqs"]) * 100, 1) if tn["attempted_mcqs"] else 0.0
             tn["progress_percent"] = round((tn["attempted_mcqs"] / tn["total_mcqs"]) * 100, 1) if tn["total_mcqs"] else 0.0
-            tn["is_weak"] = tn["attempted_mcqs"] >= 2 and tn["first_accuracy"] < 65.0
+            tn["is_weak"] = tn["attempted_mcqs"] >= 1 and tn["first_accuracy"] < 65.0
             if tn["is_weak"]:
                 weak_areas.append({"category_id": c.id, "category_name": c.name, "topic_name": tn["topic_name"], "attempted": tn["attempted_mcqs"], "incorrect": tn["attempted_mcqs"] - tn["first_correct"], "accuracy": tn["first_accuracy"]})
             tlist.append(tn)
+        if cn["attempted_mcqs"] >= 1 and cn["first_accuracy"] < 65.0 and not any(t["is_weak"] for t in tlist):
+            weak_areas.append({"category_id": c.id, "category_name": c.name, "topic_name": c.name, "attempted": cn["attempted_mcqs"], "incorrect": cn["attempted_mcqs"] - cn["first_correct"], "accuracy": cn["first_accuracy"]})
         cn["topics"] = tlist
         hierarchy.append(cn)
 
