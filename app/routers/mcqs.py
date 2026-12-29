@@ -317,7 +317,7 @@ def get_practice_session(
 
     if category_ids:
         try:
-            ids = [int(x.strip()) for x in category_ids.split(",") if x.strip()]
+            ids = [x.strip() for x in category_ids.split(",") if x.strip()]
             if ids:
                 stmt = stmt.where(MCQ.category_id.in_(ids))
         except ValueError:

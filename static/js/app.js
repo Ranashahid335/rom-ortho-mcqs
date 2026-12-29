@@ -641,11 +641,23 @@
   }
 
   window.ROMStartCategoryPractice = function(categoryId, mode) {
+    if (typeof navigate === "function") navigate("/practice");
     state.practice.active = false;
     state.practice.config.category_ids = categoryId ? [String(categoryId)] : [];
     if (mode) state.practice.config.mode = mode;
+    if (window.history && window.history.pushState) {
+      window.history.pushState({ romPracticeSession: true }, "", "/practice");
+    }
     startPracticeSession();
   };
+
+  window.addEventListener("popstate", function() {
+    if (typeof state !== "undefined" && state.practice && state.practice.active) {
+      state.practice.active = false;
+      if (typeof renderPractice === "function") renderPractice();
+      else if (typeof navigate === "function") navigate("/practice", false);
+    }
+  });
 
   async function startPracticeSession() {
     const cfg = state.practice.config;

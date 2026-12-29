@@ -53,12 +53,9 @@ window.ROMDashboardV2 = (() => {
   }
 
   async function launchPractice(opts = {}) {
-    navTo("Practice");
-    setTimeout(() => {
-      if (typeof window.ROMStartCategoryPractice === "function") {
-        window.ROMStartCategoryPractice(opts.categoryId || "", opts.mode || "all");
-      }
-    }, 120);
+    if (typeof window.ROMStartCategoryPractice === "function") {
+      window.ROMStartCategoryPractice(opts.categoryId || "", opts.mode || "all");
+    }
   }
 
   async function updateDailyTarget() {
@@ -483,3 +480,16 @@ window.ROMDashboardV2 = (() => {
     }
     _wasHome = isHome;
   }, 400);
+
+
+  setInterval(function() {
+    var p = window.location.pathname || "/";
+    var inSession = !!Array.from(document.querySelectorAll("button")).find(function(b) {
+      return /End Session/i.test(b.textContent || "") && b.offsetParent !== null;
+    });
+    var isHome = (p === "/" || p === "/index.html") && !inSession;
+    ["rom-premium-home", "rom-inc2-root", "r7-specialized-root", "r5-ecosystem-root", "r8-admin-root"].forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) el.style.display = isHome ? "block" : "none";
+    });
+  }, 200);
