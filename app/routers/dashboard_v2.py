@@ -54,33 +54,34 @@ def set_daily_target(payload: DailyTargetIn, db: Session = Depends(get_db), user
 
 @router.post("/revision-queue/{mcq_id}")
 def add_to_revision_queue(mcq_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
+    from app.models.learning import UserMcqSpacedRepetition
     uid = str(user.id)
-    try:
-        from app.models.entities import UserMcqSpacedRepetition
-        import uuid
-        row = db.scalars(
-            select(UserMcqSpacedRepetition).where(
-                UserMcqSpacedRepetition.user_id == uid,
-                UserMcqSpacedRepetition.mcq_id == mcq_id,
-            )
-        ).first()
-        now = datetime.now(timezone.utc)
-        if row:
-            row.next_review_at = now
-        else:
-            row = UserMcqSpacedRepetition(
-                id=str(uuid.uuid4()),
-                user_id=uid,
-                mcq_id=mcq_id,
-                repetitions=0,
-                interval_days=0,
-                ease_factor=2.5,
-                next_review_at=now,
-            )
-            db.add(row)
-        db.commit()
-    except Exception:
-        db.rollback()
+    now = datetime.now(timezone.utc)
+    row = db.scalars(
+        select(UserMcqSpacedRepetition).where(
+            UserMcqSpacedRepetition.user_id == uid,
+            UserMcqSpacedRepetition.mcq_id == mcq_id,
+        )
+    ).first()
+    if row:
+        row.next_review_at = now
+        row.is_difficult = True
+    else:
+        row = UserMcqSpacedRepetition(
+            user_id=uid,
+            mcq_id=mcq_id,
+            mastery_level="learning",
+            confidence="uncertain",
+            is_difficult=True,
+            repetitions=0,
+            incorrect_count=1,
+            correct_count=0,
+            interval_days=0,
+            ease_factor=2.5,
+            next_review_at=now,
+        )
+        db.add(row)
+    db.commit()
     return {"queued": True, "mcq_id": mcq_id}
 
 @router.get("/summary")
@@ -158,8 +159,8 @@ def get_premium_dashboard(
     ][:6]
 
     bookmarks_count = db.scalar(select(func.count(Bookmark.id)).where(Bookmark.user_id == uid)) or 0
-    overdue_due = int(_safe_scalar(db, "SELECT COUNT(*) FROM spaced_repetition_cards WHERE user_id = :u AND next_review_at < DATE_TRUNC('day', NOW())", {"u": uid}, 0))
-    today_due = int(_safe_scalar(db, "SELECT COUNT(*) FROM spaced_repetition_cards WHERE user_id = :u AND next_review_at >= DATE_TRUNC('day', NOW()) AND next_review_at < DATE_TRUNC('day', NOW()) + INTERVAL '1 day'", {"u": uid}, 0))
+    overdue_due = int(_safe_scalar(db, "SELECT COUNT(*) FROM user_mcq_spaced_repetition WHERE user_id = :u AND next_review_at < DATE_TRUNC('day', NOW())", {"u": uid}, 0))
+    today_due = int(_safe_scalar(db, "SELECT COUNT(*) FROM user_mcq_spaced_repetition WHERE user_id = :u AND next_review_at >= DATE_TRUNC('day', NOW()) AND next_review_at < DATE_TRUNC('day', NOW()) + INTERVAL '1 day'", {"u": uid}, 0))
     rev_total = overdue_due + today_due
 
     categories = db.scalars(select(Category).order_by(Category.display_order.asc(), Category.name.asc())).all()

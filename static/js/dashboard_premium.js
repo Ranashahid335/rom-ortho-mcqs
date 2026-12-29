@@ -487,16 +487,19 @@ window.ROMDashboardV2 = (() => {
 
   window.ROMQueueRevision = async function(btn) {
     try {
-      var mcqId = (window.state && state.practice && state.practice.items && state.practice.items[state.practice.idx] && state.practice.items[state.practice.idx].id) || "";
+      var mcqId = "";
+      var bBtn = btn && btn.parentElement && btn.parentElement.querySelector("button");
+      var m = bBtn && (bBtn.getAttribute("onclick") || "").match(/['"]([0-9a-f-]{8,})['"]/i);
+      if (m) mcqId = m[1];
       if (!mcqId) {
-        var bBtn = document.querySelector("button[onclick*='toggleBookmark']");
-        var m = bBtn && (bBtn.getAttribute("onclick") || "").match(/['"]([0-9a-f-]{8,})['"]/i);
-        if (m) mcqId = m[1];
+        var anyB = document.querySelector("button[onclick*='toggleBookmark']");
+        var m2 = anyB && (anyB.getAttribute("onclick") || "").match(/['"]([0-9a-f-]{8,})['"]/i);
+        if (m2) mcqId = m2[1];
       }
       if (!mcqId) return;
       await api(`/api/dashboard/revision-queue/${encodeURIComponent(mcqId)}`, { method: "POST" });
       if (btn) {
-        btn.textContent = "✓ Added to Revision";
+        btn.textContent = "✓ In Revision Due";
         btn.style.background = "#dcfce7";
         btn.style.color = "#166534";
       }
@@ -505,16 +508,21 @@ window.ROMDashboardV2 = (() => {
     }
   };
 
+  // Only attach "↻ Add to Revision" beside the active question's ☆ Bookmark button (never on Session Mode chips)
   setInterval(function() {
     document.querySelectorAll("button").forEach(function(b) {
-      if (/Bookmark/i.test(b.textContent || "") && b.parentElement && !b.parentElement.querySelector(".rom-rev-btn")) {
+      if (b.closest("#p-mode-chips") || b.classList.contains("chip")) return;
+      var txt = (b.textContent || "").trim();
+      if ((/^☆\s*Bookmark$/i.test(txt) || /^★\s*Bookmarked$/i.test(txt) || (b.getAttribute("onclick") || "").includes("toggleBookmark")) &&
+          b.parentElement && !b.parentElement.querySelector(".rom-rev-btn")) {
         var rb = document.createElement("button");
         rb.type = "button";
         rb.className = b.className + " rom-rev-btn";
         rb.style.marginLeft = "8px";
         rb.textContent = "↻ Add to Revision";
-        rb.onclick = function() { window.ROMQueueRevision(rb); };
+        rb.onclick = function(e) { e.stopPropagation(); window.ROMQueueRevision(rb); };
         b.insertAdjacentElement("afterend", rb);
       }
     });
   }, 300);
+})();

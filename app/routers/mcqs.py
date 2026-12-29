@@ -332,7 +332,7 @@ def get_practice_session(
         stmt = stmt.where(MCQ.id.in_(bookmarked_ids))
     elif mode == "incorrect":
         # Fetch MCQs where the user's most recent attempt was incorrect
-        sub = (
+        sub = db.execute(
             select(PracticeRecord.mcq_id, PracticeRecord.is_correct)
             .where(PracticeRecord.user_id == current_user.id)
             .order_by(desc(PracticeRecord.answered_at))
