@@ -518,13 +518,19 @@ window.ROMDashboardV2 = (() => {
       }
       var mcqId = (items[idx] && items[idx].id) || (items[0] && items[0].id) || "";
       if (!mcqId) return alert("No active MCQ found—please start a Practice session first.");
-      var res = await api(`/api/dashboard/revision-queue/${encodeURIComponent(mcqId)}`, { method: "POST" });
-      if (res && res.queued && btn) {
+      var tok = localStorage.getItem("token") || localStorage.getItem("access_token") || "";
+      var resp = await fetch(`/api/dashboard/revision-queue/${encodeURIComponent(mcqId)}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) }
+      });
+      if (!resp.ok) throw new Error(await resp.text());
+      if (btn) {
         btn.textContent = "✓ Added to Revision";
         btn.style.background = "#dcfce7";
         btn.style.color = "#166534";
-        if (window.ROMDashboardV2) window.ROMDashboardV2.refresh();
       }
+      if (window.ROMDashboardV2) window.ROMDashboardV2.refresh();
     } catch (e) {
       alert("Could not save to Revision: " + e.message);
     }
@@ -543,17 +549,21 @@ window.ROMDashboardV2 = (() => {
 
     document.querySelectorAll("button").forEach(function(b) {
       if (/^Bookmarked Only$/i.test((b.textContent || "").trim()) && b.parentElement && !b.parentElement.querySelector(".rom-rev-mode-pill")) {
+        var wrap = b.parentElement;
         var rp = document.createElement("button");
         rp.type = "button";
         rp.className = b.className + " rom-rev-mode-pill";
         rp.textContent = "Revision Due";
         rp.onclick = function() {
-          b.parentElement.querySelectorAll("button").forEach(function(x) { x.classList.remove("active"); });
+          wrap.querySelectorAll("button").forEach(function(x) { x.classList.remove("active"); });
           rp.classList.add("active");
           if (typeof window.ROMStartCategoryPractice === "function") {
             window.ROMStartCategoryPractice("", "revision");
           }
         };
+        wrap.querySelectorAll("button").forEach(function(sib) {
+          sib.addEventListener("click", function() { rp.classList.remove("active"); });
+        });
         b.insertAdjacentElement("afterend", rp);
       }
     });
