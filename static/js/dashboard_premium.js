@@ -508,8 +508,19 @@ window.ROMDashboardV2 = (() => {
     }
   };
 
-  // Only attach "↻ Add to Revision" beside the active question's ☆ Bookmark button (never on Session Mode chips)
   setInterval(function() {
+    // 1. Strict tab isolation: show Home widgets ONLY on Home ("/"), never on Practice/Exam/Bank/Learn/Stats
+    var p = window.location.pathname || "/";
+    var inSession = !!Array.from(document.querySelectorAll("button")).find(function(b) {
+      return /End Session/i.test(b.textContent || "") && b.offsetParent !== null;
+    });
+    var isHome = (p === "/" || p === "/index.html") && !inSession;
+    ["rom-premium-home", "rom-inc2-root", "r7-specialized-root", "r5-ecosystem-root", "r8-admin-root"].forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) el.style.display = isHome ? "block" : "none";
+    });
+
+    // 2. Attach "↻ Add to Revision" strictly beside active MCQ's ☆ Bookmark button
     document.querySelectorAll("button").forEach(function(b) {
       if (b.closest("#p-mode-chips") || b.classList.contains("chip")) return;
       var txt = (b.textContent || "").trim();
@@ -524,5 +535,4 @@ window.ROMDashboardV2 = (() => {
         b.insertAdjacentElement("afterend", rb);
       }
     });
-  }, 300);
-})();
+  }, 250);
