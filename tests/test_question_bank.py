@@ -4,13 +4,27 @@ import unittest
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
-from app.models.entities import Category, DifficultyLevel, MCQ, McqStatus, User, UserRole
-from app.routers import categories, dashboard_v2, mcqs
+from app.models.entities import (
+    AuditLog,
+    Bookmark,
+    Category,
+    DifficultyLevel,
+    MCQ,
+    MCQReport,
+    MCQVersion,
+    McqStatus,
+    PdfUpload,
+    PracticeRecord,
+    Topic,
+    User,
+    UserRole,
+)
+from app.routers import categories, dashboard_v2, mcqs, pdf_upload
 from app.utils.deps import get_current_user, get_optional_user
 
 
@@ -21,7 +35,19 @@ class AdvancedQuestionBankTests(unittest.TestCase):
             connect_args={"check_same_thread": False},
             poolclass=StaticPool,
         )
-        Base.metadata.create_all(self.engine)
+        self.db_tables = [
+            User.__table__,
+            Category.__table__,
+            Topic.__table__,
+            MCQ.__table__,
+            MCQVersion.__table__,
+            MCQReport.__table__,
+            Bookmark.__table__,
+            PracticeRecord.__table__,
+            PdfUpload.__table__,
+            AuditLog.__table__,
+        ]
+        Base.metadata.create_all(self.engine, tables=self.db_tables)
         self.session_factory = sessionmaker(bind=self.engine, expire_on_commit=False)
         with self.session_factory() as db:
             self.users = {
@@ -50,6 +76,7 @@ class AdvancedQuestionBankTests(unittest.TestCase):
         app.include_router(categories.router)
         app.include_router(dashboard_v2.router)
         app.include_router(mcqs.router)
+        app.include_router(pdf_upload.router)
 
         def db_override():
             with self.session_factory() as db:
@@ -66,7 +93,9 @@ class AdvancedQuestionBankTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.client.close()
-        Base.metadata.drop_all(self.engine)
+        if getattr(self, "learning_table", None) is not None:
+            self.learning_table.drop(self.engine)
+        Base.metadata.drop_all(self.engine, tables=self.db_tables)
         self.engine.dispose()
         for table_name in getattr(self, "learning_tables_added", set()):
             Base.metadata.remove(Base.metadata.tables[table_name])
@@ -228,6 +257,7 @@ class AdvancedQuestionBankTests(unittest.TestCase):
         tables_before_learning_import = set(Base.metadata.tables)
         from app.models.learning import UserMcqSpacedRepetition
 
+        self.learning_table = UserMcqSpacedRepetition.__table__
         self.learning_tables_added = set(Base.metadata.tables) - tables_before_learning_import
         UserMcqSpacedRepetition.__table__.create(self.engine)
         with self.session_factory() as db:
@@ -293,6 +323,98 @@ class AdvancedQuestionBankTests(unittest.TestCase):
         self.assertIn("correct_option", data["items"][0])
         self.assertIn("explanation", data["items"][0])
         self.assertIn("category_name", data["items"][0])
+        self.assertTrue(data["items"][0]["in_revision"])
+
+        other_users_item = self.client.delete(
+            "/api/dashboard/revision-queue/revision-unqueued"
+        )
+        self.assertEqual(other_users_item.status_code, 200, other_users_item.text)
+        with self.session_factory() as db:
+            from app.models.learning import UserMcqSpacedRepetition
+
+            other_users_queue_entry = db.scalars(
+                select(UserMcqSpacedRepetition).where(
+                    UserMcqSpacedRepetition.user_id
+                    == self.user_ids[UserRole.AUTHORIZED_EDITOR],
+                    UserMcqSpacedRepetition.mcq_id == "revision-unqueued",
+                )
+            ).first()
+            self.assertIsNotNone(other_users_queue_entry)
+
+        removed = self.client.delete(f"/api/dashboard/revision-queue/{newer_id}")
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertFalse(removed.json()["in_revision"])
+        standard_session = self.client.get(
+            "/api/mcqs/practice-session",
+            params={"mode": "all", "category_ids": str(self.category_id), "count": 10},
+        )
+        self.assertEqual(standard_session.status_code, 200, standard_session.text)
+        revision_states = {
+            item["id"]: item["in_revision"] for item in standard_session.json()["items"]
+        }
+        self.assertFalse(revision_states[newer_id])
+        self.assertTrue(revision_states[older_id])
+
+    def test_pdf_import_rejects_unmatched_category_and_keeps_each_image_on_its_mcq(self) -> None:
+        self.role = UserRole.AUTHORIZED_EDITOR
+        with self.session_factory() as db:
+            upload = PdfUpload(
+                filename="review.pdf",
+                file_size_bytes=100,
+                uploaded_by=self.user_ids[UserRole.AUTHORIZED_EDITOR],
+                status="completed",
+            )
+            db.add(upload)
+            db.commit()
+            upload_id = upload.id
+
+        base_item = {
+            "category_id": self.category_id,
+            "question_text": "Which option best identifies the first fracture pattern?",
+            "options": {"A": "Pattern one", "B": "Pattern two"},
+            "correct_option": "A",
+            "status": "published",
+            "selected": True,
+            "question_image_url": "https://images.example.test/question-one.png",
+        }
+        invalid_category = {**base_item, "category_id": 999}
+        invalid = self.client.post(
+            "/api/pdf/import",
+            json={"upload_id": upload_id, "items": [invalid_category]},
+        )
+        self.assertEqual(invalid.status_code, 422, invalid.text)
+        self.assertIn("row 1", invalid.json()["detail"])
+        self.assertIn("category_id 999", invalid.json()["detail"])
+
+        second_item = {
+            **base_item,
+            "question_text": "Which option best identifies the second fracture pattern?",
+            "question_image_url": "https://images.example.test/question-two.png",
+            "explanation_image_url": "https://images.example.test/explanation-two.png",
+        }
+        imported = self.client.post(
+            "/api/pdf/import",
+            json={"upload_id": upload_id, "items": [base_item, second_item]},
+        )
+        self.assertEqual(imported.status_code, 201, imported.text)
+        self.assertEqual(imported.json()["imported_count"], 2)
+
+        with self.session_factory() as db:
+            mcqs_by_question = {
+                mcq.question_text: mcq
+                for mcq in db.query(MCQ)
+                .filter(MCQ.question_text.in_([
+                    base_item["question_text"],
+                    second_item["question_text"],
+                ]))
+                .all()
+            }
+        first = mcqs_by_question[base_item["question_text"]]
+        second = mcqs_by_question[second_item["question_text"]]
+        self.assertEqual(first.question_image_url, base_item["question_image_url"])
+        self.assertIsNone(first.explanation_image_url)
+        self.assertEqual(second.question_image_url, second_item["question_image_url"])
+        self.assertEqual(second.explanation_image_url, second_item["explanation_image_url"])
 
 
 if __name__ == "__main__":

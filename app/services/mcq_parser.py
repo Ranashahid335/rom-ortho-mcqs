@@ -102,10 +102,10 @@ _EXPLANATION_RE = re.compile(
 _ANSWER_KEY_PAIR_RE = re.compile(r"\b(\d{1,3})\s*[\.\)\:\-\s]\s*\(?([A-E])\)?\b")
 
 
-def guess_category_slug(text: str, default_slug: str = "orthopaedic-trauma-fractures") -> str:
-    """Heuristically classify an MCQ into one of the 15 orthopaedic categories."""
+def guess_category_slug(text: str) -> Optional[str]:
+    """Suggest a category only when its keywords match the MCQ."""
     lowered = text.lower()
-    best_slug = default_slug
+    best_slug = None
     best_score = 0
     for slug, keywords in CATEGORY_KEYWORDS.items():
         score = sum(1 for kw in keywords if kw in lowered)
@@ -155,7 +155,6 @@ def parse_mcqs_from_text(raw_text: str, slug_to_cat_id: dict[str, int]) -> List[
     if not matches:
         return []
 
-    default_cat_id = next(iter(slug_to_cat_id.values()), 1)
     parsed: List[dict] = []
 
     for i, m in enumerate(matches):
@@ -218,7 +217,7 @@ def parse_mcqs_from_text(raw_text: str, slug_to_cat_id: dict[str, int]) -> List[
             explanation = re.sub(r"\s+", " ", exp_m.group(1)).strip()
 
         slug = guess_category_slug(stem + " " + " ".join(options.values()) + " " + explanation)
-        suggested_cat_id = slug_to_cat_id.get(slug, default_cat_id)
+        suggested_cat_id = slug_to_cat_id.get(slug) if slug else None
 
         parsed.append(
             {
