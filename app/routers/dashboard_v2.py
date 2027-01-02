@@ -88,6 +88,27 @@ def add_to_revision_queue(mcq_id: str, db: Session = Depends(get_db), user: User
     db.commit()
     return {"queued": True, "mcq_id": mcq_id}
 
+
+@router.delete("/revision-queue/{mcq_id}")
+def remove_from_revision_queue(
+    mcq_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    from app.models.learning import UserMcqSpacedRepetition
+
+    row = db.scalars(
+        select(UserMcqSpacedRepetition).where(
+            UserMcqSpacedRepetition.user_id == str(user.id),
+            UserMcqSpacedRepetition.mcq_id == mcq_id,
+        )
+    ).first()
+    if row:
+        db.delete(row)
+        db.commit()
+    return {"queued": False, "mcq_id": mcq_id, "in_revision": False}
+
+
 @router.get("/summary")
 def get_premium_dashboard(
     local_date: Optional[str] = Query(None),
