@@ -13,9 +13,10 @@ import httpx
 import pymupdf as fitz
 from PIL import Image
 
+from app.routers.pdf_upload import _match_parsed_question
 from app.services.mcq_parser import guess_category_slug, parse_mcqs_from_text, question_numbers_from_text
 from app.services.image_storage import upload_image_to_supabase
-from app.services.pdf_extractor import extract_embedded_images
+from app.services.pdf_extractor import EmbeddedImage, extract_embedded_images
 from app.utils.text_normalize import normalize_mcq_stem
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -126,6 +127,33 @@ Answer Key:
             guess_category_slug("Lewinnek safe zone acetabular cup total hip arthroplasty"),
             "arthroplasty-joint-reconstruction",
         )
+        self.assertIsNone(guess_category_slug("An unrelated question with no category keywords"))
+
+    def test_pdf_parser_does_not_assign_first_available_category_as_fallback(self) -> None:
+        parsed = parse_mcqs_from_text(
+            """1. Which unusual finding does this unrelated clinical test show?
+A. Finding one
+B. Finding two
+Answer: A
+""",
+            {"orthopaedic-trauma-fractures": 1},
+        )
+        self.assertEqual(len(parsed), 1)
+        self.assertIsNone(parsed[0]["suggested_category_slug"])
+        self.assertIsNone(parsed[0]["suggested_category_id"])
+
+    def test_pdf_image_matching_requires_page_and_question_identity(self) -> None:
+        target = {"question_text": "The exact question"}
+        parsed_by_page_number = {(2, 4): target}
+        exact_image = EmbeddedImage(2, 4, False, b"image", "image/png", "exact.png")
+        different_question = EmbeddedImage(2, 5, False, b"image", "image/png", "other.png")
+        unanchored = EmbeddedImage(2, None, False, b"image", "image/png", "unanchored.png")
+        wrong_page = EmbeddedImage(3, 4, False, b"image", "image/png", "wrong-page.png")
+
+        self.assertIs(_match_parsed_question(exact_image, parsed_by_page_number), target)
+        self.assertIsNone(_match_parsed_question(different_question, parsed_by_page_number))
+        self.assertIsNone(_match_parsed_question(unanchored, parsed_by_page_number))
+        self.assertIsNone(_match_parsed_question(wrong_page, parsed_by_page_number))
 
     def test_pdf_images_skip_small_assets_and_match_question_section(self) -> None:
         image_buffer = io.BytesIO()

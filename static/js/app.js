@@ -91,6 +91,7 @@
     // PDF staging
     pdfStaging: null,
   };
+  let pendingRouteNavigation = null;
 
   function updateHomeOnlySectionVisibility() {
     const hasActiveQuestion =
@@ -383,6 +384,12 @@
       toast(err.message, "error");
     }
     const target = ROUTE_TITLES[initialRoute] ? initialRoute : "/";
+    if (target === "/") {
+      window.history.replaceState({ romRoute: "/" }, "", "/");
+    } else {
+      window.history.replaceState({ romRoute: "/" }, "", "/");
+      window.history.pushState({ romRoute: target, romTopLevel: true }, "", target);
+    }
     navigate(target, false);
   }
 
@@ -404,14 +411,51 @@
 
   // ---------- Routing ----------
 
+  function closeRouteSession(route) {
+    if (route === "/practice") state.practice.active = false;
+    if (route === "/exam") {
+      stopExamTimer();
+      state.exam.active = false;
+      state.exam.result = null;
+    }
+  }
+
+  function pushSubsessionHistory(route, sessionType) {
+    if (window.history.state?.romSubsession === sessionType) return;
+    window.history.pushState(
+      { romRoute: route, romTopLevel: true, romSubsession: sessionType },
+      "",
+      route
+    );
+  }
+
   function navigate(route, push = true) {
     if ((route === "/upload" && !isEditorOrAdmin()) || (route === "/admin" && !isSuperAdmin())) {
       toast("You do not have permission to access that section.", "error");
       route = "/";
     }
+    const previousRoute = state.route;
+    if (
+      push &&
+      previousRoute !== "/" &&
+      window.location.pathname !== route &&
+      window.history.state?.romSubsession
+    ) {
+      pendingRouteNavigation = route;
+      window.history.go(route === "/" ? -2 : -1);
+      return;
+    }
+    if (previousRoute !== route) closeRouteSession(previousRoute);
     state.route = route;
     if (push && window.location.pathname !== route) {
-      window.history.pushState({}, "", route);
+      const historyState = { romRoute: route, romTopLevel: true };
+      if (route === "/") {
+        window.history.replaceState(historyState, "", route);
+      } else if (previousRoute === "/") {
+        window.history.pushState(historyState, "", route);
+      } else {
+        window.history.replaceState(historyState, "", route);
+      }
     }
     $("#topbar-title").textContent = ROUTE_TITLES[route] || "ROM Ortho";
     $$(".nav-item[data-route], .bnav-item[data-route]").forEach((btn) => {
@@ -501,7 +545,6 @@
 
         <div class="section-header">
           <h3>15 Orthopaedic Categories</h3>
-          <span class="muted" style="font-size:13px;">Click any specialty to launch Practice Mode</span>
         </div>
 
         <section class="category-grid">
@@ -666,16 +709,11 @@
     state.practice.active = false;
     state.practice.config.category_ids = categoryId ? [String(categoryId)] : [];
     if (mode) state.practice.config.mode = mode;
-    if (window.history && window.history.pushState) {
-      window.history.pushState({ romPracticeSession: true }, "", "/practice");
-    }
     startPracticeSession();
   };
 
   async function startPracticeSession() {
-    if (window.history && window.history.pushState && (!window.history.state || !window.history.state.romPracticeSession)) {
-      window.history.pushState({ romPracticeSession: true }, "", "/practice");
-    }
+    pushSubsessionHistory("/practice", "practice");
     const cfg = state.practice.config;
     const params = new URLSearchParams({ count: String(cfg.count), mode: cfg.mode });
     if (cfg.mode !== "revision" && cfg.category_ids.length) {
@@ -766,8 +804,8 @@
               <button type="button" class="btn btn-sm ${q.is_bookmarked ? "btn-accent" : "btn-secondary"}" id="p-bookmark-btn">
                 ${q.is_bookmarked ? "★ Saved" : "☆ Bookmark"}
               </button>
-              <button type="button" class="btn btn-sm btn-secondary" id="p-revision-btn" ${q.is_revision_queued ? "disabled" : ""}>
-                ${q.is_revision_queued ? "✓ Added to Revision" : "↻ Add to Revision"}
+              <button type="button" class="btn btn-sm btn-secondary" id="p-revision-btn">
+                ${q.in_revision || p.config.mode === "revision" ? "✓ In Revision (Remove)" : "↻ Add to Revision"}
               </button>
             </div>
           </div>
@@ -815,8 +853,7 @@
     `;
 
     $("#p-exit-btn").addEventListener("click", () => {
-      p.active = false;
-      renderPractice();
+      window.history.back();
     });
     $("#p-prev-btn").addEventListener("click", () => {
       if (p.idx > 0) {
@@ -844,18 +881,21 @@
         return;
       }
       const button = event.currentTarget;
+      const removing = q.in_revision || state.practice.config.mode === "revision";
       button.disabled = true;
       try {
         await api(`/api/dashboard/revision-queue/${encodeURIComponent(activeMcqId)}`, {
-          method: "POST",
+          method: removing ? "DELETE" : "POST",
         });
-        q.is_revision_queued = true;
-        button.textContent = "✓ Added to Revision";
+        q.in_revision = !removing;
+        button.textContent = removing ? "↻ Add to Revision" : "✓ In Revision (Remove)";
         if (window.ROMDashboardV2) await window.ROMDashboardV2.refresh();
       } catch (err) {
         button.disabled = false;
         toast("Could not save to Revision: " + err.message, "error");
+        return;
       }
+      button.disabled = false;
     });
     $$(".option-btn[data-opt]").forEach((btn) => {
       btn.addEventListener("click", () => choosePracticeOption(btn.dataset.opt));
@@ -1155,6 +1195,7 @@
         state.exam.elapsedSec = 0;
         state.exam.startedAt = Date.parse(data.started_at);
         state.exam.submitting = false;
+        pushSubsessionHistory("/exam", "exam");
         state.exam.active = true;
         state.exam.result = null;
         if (data.duration_minutes) startExamTimer();
@@ -1178,6 +1219,7 @@
         state.exam.remainingSec = result.remaining_seconds || 0;
         state.exam.elapsedSec = result.elapsed_seconds || 0;
         state.exam.startedAt = Date.parse(result.started_at);
+        pushSubsessionHistory("/exam", "exam");
         state.exam.active = true;
         state.exam.result = null;
         if (result.remaining_seconds !== null) startExamTimer();
@@ -2054,7 +2096,8 @@
                     ${m.answer_detected ? `<span class="badge badge-easy">Key: ${esc(m.correct_option)}</span>` : `<span class="badge badge-medium">Verify Key</span>`}
                     ${m.is_duplicate ? `<span class="badge badge-hard">Duplicate</span>` : ""}
                   </label>
-                  <select class="input st-cat" style="max-width:260px;padding:6px 10px;">
+                  <select class="input st-cat" required style="max-width:260px;padding:6px 10px;">
+                    <option value="" ${m.suggested_category_id == null ? "selected" : ""}>Choose category</option>
                     ${state.categories
                       .map((c) => `<option value="${c.id}" ${c.id === m.suggested_category_id ? "selected" : ""}>${esc(c.short_code)} · ${esc(c.name)}</option>`)
                       .join("")}
@@ -2128,8 +2171,12 @@
 
     $("#btn-import-selected")?.addEventListener("click", async () => {
       const items = [];
+      let missingCategoryRow = null;
       $$(".staging-card", area).forEach((card) => {
         const selected = $(".st-keep", card).checked;
+        if (selected && !$(".st-cat", card).value && missingCategoryRow === null) {
+          missingCategoryRow = Number(card.dataset.sidx) + 1;
+        }
         const options = {};
         $$(".st-opt", card).forEach((inp) => {
           const val = inp.value.trim();
@@ -2164,6 +2211,10 @@
       });
       if (!items.length) {
         toast("Select at least one MCQ to import.", "error");
+        return;
+      }
+      if (missingCategoryRow !== null) {
+        toast(`Choose a category for selected MCQ row ${missingCategoryRow} before importing.`, "error");
         return;
       }
       try {
@@ -2650,18 +2701,44 @@
       openModal("Clinical Image", `<img class="lightbox-image" src="${esc(image.src)}" alt="${esc(image.alt)}" />`);
     });
 
-    window.addEventListener("popstate", (event) => {
+    window.addEventListener("popstate", () => {
       if (!state.user) return;
+      if (pendingRouteNavigation !== null) {
+        const route = pendingRouteNavigation;
+        pendingRouteNavigation = null;
+        window.history.replaceState(
+          { romRoute: route, romTopLevel: true },
+          "",
+          route
+        );
+        navigate(route, false);
+        return;
+      }
       if (state.practice.active) {
-        event.stopImmediatePropagation();
         state.practice.active = false;
-        if (window.location.pathname !== "/practice") {
-          window.history.replaceState({}, "", "/practice");
-        }
+        window.history.replaceState({ romRoute: "/practice", romTopLevel: true }, "", "/practice");
         navigate("/practice", false);
         return;
       }
-      navigate(window.location.pathname, false);
+      if (state.exam.active) {
+        stopExamTimer();
+        state.exam.active = false;
+        window.history.replaceState({ romRoute: "/exam", romTopLevel: true }, "", "/exam");
+        navigate("/exam", false);
+        return;
+      }
+      if (state.route === "/exam" && state.exam.result) {
+        state.exam.result = null;
+        navigate("/exam", false);
+        return;
+      }
+      const previousRoute = window.history.state?.romRoute || window.location.pathname;
+      if (state.route !== "/" && previousRoute !== "/") {
+        window.history.replaceState({ romRoute: "/", romTopLevel: true }, "", "/");
+        navigate("/", false);
+        return;
+      }
+      navigate(previousRoute, false);
     });
 
     const appShell = $("#app-shell");

@@ -27,12 +27,21 @@ from app.models.entities import (
 from app.schemas.dto import PdfBulkImportRequest
 from app.services.mcq_parser import parse_mcqs_from_text, question_numbers_from_text
 from app.services.image_storage import upload_image_to_supabase
-from app.services.pdf_extractor import extract_text_from_pdf, is_ocr_available
+from app.services.pdf_extractor import EmbeddedImage, extract_text_from_pdf, is_ocr_available
 from app.utils.audit import log_audit
 from app.utils.deps import require_editor_or_admin
 from app.utils.text_normalize import normalize_mcq_stem
 
 router = APIRouter(prefix="/api/pdf", tags=["pdf"])
+
+
+def _match_parsed_question(
+    image: EmbeddedImage,
+    parsed_by_page_number: dict[tuple[int, int], dict],
+) -> dict | None:
+    if image.question_number is None:
+        return None
+    return parsed_by_page_number.get((image.page_number, image.question_number))
 
 
 @router.get("/capabilities")
@@ -142,6 +151,8 @@ async def extract_pdf_mcqs(
                 warnings.append("No explanation was detected.")
             if not item["exam_year"]:
                 warnings.append("Exam year was not detected from the filename or question.")
+            if item["suggested_category_id"] is None:
+                warnings.append("Category could not be matched automatically; choose a category before import.")
             item["validation_warnings"] = warnings
 
         question_pages: dict[int, deque[int]] = defaultdict(deque)
@@ -157,18 +168,16 @@ async def extract_pdf_mcqs(
             for item in parsed_mcqs
             if item["page_number"] is not None
         }
-        parsed_by_page: dict[int, list[dict]] = defaultdict(list)
-        for item in parsed_mcqs:
-            if item["page_number"] is not None:
-                parsed_by_page[item["page_number"]].append(item)
 
+        unmatched_image_count = 0
         for image in extraction.images:
-            target = parsed_by_page_number.get((image.page_number, image.question_number))
+            target = _match_parsed_question(image, parsed_by_page_number)
             if target is None:
-                page_items = parsed_by_page.get(image.page_number, [])
-                if page_items:
-                    target = page_items[0]
-            if target is None:
+                unmatched_image_count += 1
+                continue
+            image_field = "explanation_image_url" if image.explanation_image else "question_image_url"
+            if target.get(image_field):
+                unmatched_image_count += 1
                 continue
             image_url = await run_in_threadpool(
                 upload_image_to_supabase,
@@ -176,8 +185,13 @@ async def extract_pdf_mcqs(
                 image.filename,
                 image.content_type,
             )
-            image_field = "explanation_image_url" if image.explanation_image else "question_image_url"
-            target.setdefault(image_field, image_url)
+            target[image_field] = image_url
+
+        extraction_warnings = list(extraction.warnings)
+        if unmatched_image_count:
+            extraction_warnings.append(
+                f"{unmatched_image_count} extracted image(s) could not be attached to a unique matching question and were not imported."
+            )
 
         upload_record.extraction_method = extraction.extraction_method
         upload_record.total_pages = extraction.total_pages
@@ -209,7 +223,7 @@ async def extract_pdf_mcqs(
             "total_pages": extraction.total_pages,
             "pypdf_pages": extraction.pypdf_pages,
             "ocr_pages": extraction.ocr_pages,
-            "warnings": extraction.warnings,
+            "warnings": extraction_warnings,
             "detected_mcq_count": len(parsed_mcqs),
             "parsed_mcqs": parsed_mcqs,
             "raw_text_preview": extraction.full_text[:8000],
@@ -248,7 +262,7 @@ def import_staged_mcqs(
     imported = 0
     skipped_duplicates = 0
 
-    for item in payload.items:
+    for row_number, item in enumerate(payload.items, start=1):
         stem = normalize_mcq_stem(item.question_text)
         is_duplicate = bool(stem and stem in batch_stems)
         if stem:
@@ -257,15 +271,21 @@ def import_staged_mcqs(
             if is_duplicate:
                 skipped_duplicates += 1
             continue
-        if is_duplicate and not item.allow_duplicate:
-            skipped_duplicates += 1
-            continue
         if item.category_id not in valid_cat_ids:
-            continue
+            raise HTTPException(
+                status_code=422,
+                detail=f"Selected MCQ row {row_number} has unmatched category_id {item.category_id}. Choose a valid category.",
+            )
         if item.topic_id is not None:
             topic = db.get(Topic, item.topic_id)
             if not topic or topic.category_id != item.category_id:
-                continue
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Selected MCQ row {row_number} has a topic that does not belong to category_id {item.category_id}.",
+                )
+        if is_duplicate and not item.allow_duplicate:
+            skipped_duplicates += 1
+            continue
         cleaned_opts = {
             k.strip().upper(): (v or "").strip()
             for k, v in item.options.items()

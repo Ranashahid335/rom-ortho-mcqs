@@ -49,6 +49,7 @@ def _serialize_mcq(
     cat_map: dict[int, Category],
     bookmarked_ids: set[str],
     include_answer: bool = True,
+    in_revision: bool = False,
 ) -> dict:
     cat = cat_map.get(mcq.category_id)
     data = {
@@ -87,6 +88,7 @@ def _serialize_mcq(
         "reviewed_at": mcq.reviewed_at.isoformat() if mcq.reviewed_at else None,
         "published_at": mcq.published_at.isoformat() if mcq.published_at else None,
         "is_bookmarked": mcq.id in bookmarked_ids,
+        "in_revision": in_revision,
         "created_at": mcq.created_at.isoformat() if mcq.created_at else None,
         "updated_at": mcq.updated_at.isoformat() if mcq.updated_at else None,
     }
@@ -316,10 +318,11 @@ def get_practice_session(
     stmt = select(MCQ).where(MCQ.status == McqStatus.PUBLISHED)
 
     revision_order: dict[str, int] | None = None
+    revision_ids: set[str]
     if mode == "revision":
         from app.models.learning import UserMcqSpacedRepetition
 
-        revision_ids = list(
+        ordered_revision_ids = list(
             dict.fromkeys(
                 db.scalars(
                     select(UserMcqSpacedRepetition.mcq_id)
@@ -331,13 +334,25 @@ def get_practice_session(
                 ).all()
             )
         )
-        if not revision_ids:
+        if not ordered_revision_ids:
             return {"items": [], "total": 0}
-        revision_order = {mcq_id: index for index, mcq_id in enumerate(revision_ids)}
+        revision_order = {
+            mcq_id: index for index, mcq_id in enumerate(ordered_revision_ids)
+        }
+        revision_ids = set(ordered_revision_ids)
         stmt = stmt.where(MCQ.id.in_(revision_ids))
         if difficulty:
             stmt = stmt.where(MCQ.difficulty == difficulty)
     else:
+        from app.models.learning import UserMcqSpacedRepetition
+
+        revision_ids = set(
+            db.scalars(
+                select(UserMcqSpacedRepetition.mcq_id).where(
+                    UserMcqSpacedRepetition.user_id == str(current_user.id)
+                )
+            ).all()
+        )
         if category_ids:
             try:
                 ids = [x.strip() for x in category_ids.split(",") if x.strip()]
@@ -378,7 +393,16 @@ def get_practice_session(
         rows = db.scalars(stmt.order_by(func.random()).limit(count)).all()
     cats = _cat_map(db)
     return {
-        "items": [_serialize_mcq(m, cats, bookmarked_ids, include_answer=True) for m in rows],
+        "items": [
+            _serialize_mcq(
+                m,
+                cats,
+                bookmarked_ids,
+                include_answer=True,
+                in_revision=m.id in revision_ids,
+            )
+            for m in rows
+        ],
         "total": len(rows),
     }
 
