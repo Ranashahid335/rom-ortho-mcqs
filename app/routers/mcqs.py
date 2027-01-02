@@ -315,31 +315,44 @@ def get_practice_session(
     bookmarked_ids = _bookmarked_set(db, current_user.id)
     stmt = select(MCQ).where(MCQ.status == McqStatus.PUBLISHED)
 
-    if category_ids:
-        try:
-            ids = [x.strip() for x in category_ids.split(",") if x.strip()]
-            if ids:
-                stmt = stmt.where(MCQ.category_id.in_(ids))
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid category_ids format.")
+    revision_order: dict[str, int] | None = None
+    if mode == "revision":
+        from app.models.learning import UserMcqSpacedRepetition
 
-    if difficulty:
-        stmt = stmt.where(MCQ.difficulty == difficulty)
+        revision_ids = list(
+            dict.fromkeys(
+                db.scalars(
+                    select(UserMcqSpacedRepetition.mcq_id)
+                    .where(UserMcqSpacedRepetition.user_id == str(current_user.id))
+                    .order_by(
+                        desc(UserMcqSpacedRepetition.next_review_at),
+                        desc(UserMcqSpacedRepetition.updated_at),
+                    )
+                ).all()
+            )
+        )
+        if not revision_ids:
+            return {"items": [], "total": 0}
+        revision_order = {mcq_id: index for index, mcq_id in enumerate(revision_ids)}
+        stmt = stmt.where(MCQ.id.in_(revision_ids))
+        if difficulty:
+            stmt = stmt.where(MCQ.difficulty == difficulty)
+    else:
+        if category_ids:
+            try:
+                ids = [x.strip() for x in category_ids.split(",") if x.strip()]
+                if ids:
+                    stmt = stmt.where(MCQ.category_id.in_(ids))
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid category_ids format.")
+
+        if difficulty:
+            stmt = stmt.where(MCQ.difficulty == difficulty)
 
     if mode == "bookmarked":
         if not bookmarked_ids:
             return {"items": [], "total": 0}
         stmt = stmt.where(MCQ.id.in_(bookmarked_ids))
-    elif mode == "revision":
-        from app.models.learning import UserMcqSpacedRepetition
-        rev_ids = list(db.scalars(
-            select(UserMcqSpacedRepetition.mcq_id)
-            .where(UserMcqSpacedRepetition.user_id == str(current_user.id))
-            .order_by(desc(UserMcqSpacedRepetition.next_review_at))
-        ).all())
-        if not rev_ids:
-            return {"items": [], "total": 0}
-        stmt = stmt.where(MCQ.id.in_(rev_ids))
     elif mode == "incorrect":
         # Fetch MCQs where the user's most recent attempt was incorrect
         sub = db.execute(
@@ -356,8 +369,13 @@ def get_practice_session(
             return {"items": [], "total": 0}
         stmt = stmt.where(MCQ.id.in_(wrong_ids))
 
-    # PostgreSQL RANDOM() ordering
-    rows = db.scalars(stmt.order_by(func.random()).limit(count)).all()
+    if revision_order is not None:
+        rows = db.scalars(stmt).all()
+        rows.sort(key=lambda mcq: revision_order[mcq.id])
+        rows = rows[:count]
+    else:
+        # PostgreSQL RANDOM() ordering
+        rows = db.scalars(stmt.order_by(func.random()).limit(count)).all()
     cats = _cat_map(db)
     return {
         "items": [_serialize_mcq(m, cats, bookmarked_ids, include_answer=True) for m in rows],

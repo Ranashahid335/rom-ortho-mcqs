@@ -9,8 +9,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
-from app.models.entities import Category, User, UserRole
-from app.routers import categories, mcqs
+from app.models.entities import Category, DifficultyLevel, MCQ, McqStatus, User, UserRole
+from app.routers import categories, dashboard_v2, mcqs
 from app.utils.deps import get_current_user, get_optional_user
 
 
@@ -48,6 +48,7 @@ class AdvancedQuestionBankTests(unittest.TestCase):
         self.role = UserRole.READER
         app = FastAPI()
         app.include_router(categories.router)
+        app.include_router(dashboard_v2.router)
         app.include_router(mcqs.router)
 
         def db_override():
@@ -67,6 +68,8 @@ class AdvancedQuestionBankTests(unittest.TestCase):
         self.client.close()
         Base.metadata.drop_all(self.engine)
         self.engine.dispose()
+        for table_name in getattr(self, "learning_tables_added", set()):
+            Base.metadata.remove(Base.metadata.tables[table_name])
 
     def test_subject_topic_subtopic_creation_is_additive(self) -> None:
         created_subject = self.client.post(
@@ -220,6 +223,76 @@ class AdvancedQuestionBankTests(unittest.TestCase):
             answered.json()["option_explanations"]["A"],
             "It classifies fractures by syndesmotic level.",
         )
+
+    def test_revision_queue_returns_only_queued_mcqs_in_newest_order(self) -> None:
+        tables_before_learning_import = set(Base.metadata.tables)
+        from app.models.learning import UserMcqSpacedRepetition
+
+        self.learning_tables_added = set(Base.metadata.tables) - tables_before_learning_import
+        UserMcqSpacedRepetition.__table__.create(self.engine)
+        with self.session_factory() as db:
+            other_category = Category(
+                name="Orthopaedic Spine",
+                slug="orthopaedic-spine",
+                short_code="SPN",
+                description="Spine",
+                display_order=2,
+            )
+            db.add(other_category)
+            db.flush()
+            mcqs_to_queue = [
+                MCQ(
+                    id=mcq_id,
+                    category_id=self.category_id,
+                    question_text=f"Revision question {mcq_id}?",
+                    options={"A": "Correct", "B": "Incorrect"},
+                    correct_option="A",
+                    difficulty=DifficultyLevel.EASY,
+                    status=McqStatus.PUBLISHED,
+                )
+                for mcq_id in ("revision-older", "revision-newer")
+            ]
+            unqueued_mcq = MCQ(
+                id="revision-unqueued",
+                category_id=other_category.id,
+                question_text="An unrelated unqueued question?",
+                options={"A": "Correct", "B": "Incorrect"},
+                correct_option="A",
+                difficulty=DifficultyLevel.EASY,
+                status=McqStatus.PUBLISHED,
+            )
+            db.add_all([*mcqs_to_queue, unqueued_mcq])
+            db.flush()
+            db.add(
+                UserMcqSpacedRepetition(
+                    user_id=self.user_ids[UserRole.AUTHORIZED_EDITOR],
+                    mcq_id=unqueued_mcq.id,
+                    next_review_at=mcqs_to_queue[0].created_at,
+                )
+            )
+            db.commit()
+
+        older_id, newer_id = (mcq.id for mcq in mcqs_to_queue)
+        for mcq_id in (older_id, newer_id):
+            queued = self.client.post(f"/api/dashboard/revision-queue/{mcq_id}")
+            self.assertEqual(queued.status_code, 200, queued.text)
+            self.assertEqual(queued.json()["mcq_id"], mcq_id)
+
+        response = self.client.get(
+            "/api/mcqs/practice-session",
+            params={
+                "mode": "revision",
+                "category_ids": str(other_category.id),
+                "count": 10,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual([item["id"] for item in data["items"]], [newer_id, older_id])
+        self.assertEqual(data["total"], 2)
+        self.assertIn("correct_option", data["items"][0])
+        self.assertIn("explanation", data["items"][0])
+        self.assertIn("category_name", data["items"][0])
 
 
 if __name__ == "__main__":
