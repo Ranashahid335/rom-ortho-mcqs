@@ -8,15 +8,16 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app.config import get_settings
 from app.database import Base, check_db_health, get_session_factory, init_engine
-from app.routers import curriculum, dashboard_v2, institutional, specialized, ecosystem, admin, ai, analytics, auth, categories, exams, learning, mcqs, pdf_upload
-from app.seed import seed_database
+from app.routers import curriculum, dashboard_v2, institutional, specialized, ecosystem, admin, ai, analytics, auth, categories, exams, learning, mcqs, pdf_upload, sources
+from app.seed import seed_database, seed_source_references
 from app.services.pdf_extractor import is_ocr_available
+from app.services.source_schema import ensure_source_schema
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,9 +44,11 @@ async def lifespan(_app: FastAPI):
                 if settings.auto_create_tables:
                     Base.metadata.create_all(bind=engine)
                     logger.info("PostgreSQL tables verified/created.")
-                if settings.auto_seed_data:
-                    sf = get_session_factory()
-                    with sf() as db:
+                sf = get_session_factory()
+                with sf() as db:
+                    ensure_source_schema(db)
+                    seed_source_references(db)
+                    if settings.auto_seed_data:
                         seed_database(db, seed_mcqs=True)
             except Exception as exc:
                 logger.error("Startup schema/seed step failed: %s", exc)
@@ -82,6 +85,7 @@ def create_app() -> FastAPI:
     application.include_router(auth.router)
     application.include_router(categories.router)
     application.include_router(mcqs.router)
+    application.include_router(sources.router)
     application.include_router(exams.router)
     application.include_router(pdf_upload.router)
     application.include_router(analytics.router)
@@ -146,7 +150,7 @@ def create_app() -> FastAPI:
         "/bank",
         "/upload",
         "/analytics",
-        "/learning",
+        "/sources",
         "/admin",
     ]
 
@@ -168,6 +172,11 @@ def create_app() -> FastAPI:
             response_class=HTMLResponse,
             include_in_schema=False,
         )
+
+    @application.get("/learn", include_in_schema=False)
+    @application.get("/learning", include_in_schema=False)
+    def redirect_learning_to_sources():
+        return RedirectResponse(url="/sources", status_code=307)
 
     return application
 

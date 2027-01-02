@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -14,9 +15,13 @@ from app.models.entities import (
     Bookmark,
     Category,
     DifficultyLevel,
+    ExamAnswer,
+    ExamAttempt,
     MCQ,
     MCQReport,
     MCQVersion,
+    McqSource,
+    McqSourceSection,
     McqStatus,
     PdfUpload,
     PracticeRecord,
@@ -24,7 +29,8 @@ from app.models.entities import (
     User,
     UserRole,
 )
-from app.routers import categories, dashboard_v2, mcqs, pdf_upload
+from app.routers import categories, dashboard_v2, mcqs, pdf_upload, sources
+from app.seed import SOURCE_SECTIONS, seed_source_references
 from app.utils.deps import get_current_user, get_optional_user
 
 
@@ -39,7 +45,11 @@ class AdvancedQuestionBankTests(unittest.TestCase):
             User.__table__,
             Category.__table__,
             Topic.__table__,
+            McqSource.__table__,
+            McqSourceSection.__table__,
             MCQ.__table__,
+            ExamAttempt.__table__,
+            ExamAnswer.__table__,
             MCQVersion.__table__,
             MCQReport.__table__,
             Bookmark.__table__,
@@ -77,6 +87,7 @@ class AdvancedQuestionBankTests(unittest.TestCase):
         app.include_router(dashboard_v2.router)
         app.include_router(mcqs.router)
         app.include_router(pdf_upload.router)
+        app.include_router(sources.router)
 
         def db_override():
             with self.session_factory() as db:
@@ -415,6 +426,297 @@ class AdvancedQuestionBankTests(unittest.TestCase):
         self.assertIsNone(first.explanation_image_url)
         self.assertEqual(second.question_image_url, second_item["question_image_url"])
         self.assertEqual(second.explanation_image_url, second_item["explanation_image_url"])
+
+    def test_source_seed_is_idempotent_and_source_management_is_super_admin_only(self) -> None:
+        with self.session_factory() as db:
+            seed_source_references(db)
+            seed_source_references(db)
+            for name, section_names in SOURCE_SECTIONS.items():
+                source = db.scalar(select(McqSource).where(McqSource.name == name))
+                self.assertIsNotNone(source)
+                sections = db.scalars(
+                    select(McqSourceSection)
+                    .where(McqSourceSection.source_id == source.id)
+                    .order_by(McqSourceSection.sort_order)
+                ).all()
+                self.assertEqual([section.name for section in sections], section_names)
+                self.assertEqual([section.sort_order for section in sections], list(range(1, len(section_names) + 1)))
+
+        forbidden = self.client.post("/api/sources", json={"name": "Custom Reference"})
+        self.assertEqual(forbidden.status_code, 403, forbidden.text)
+        self.role = UserRole.SUPER_ADMIN
+        created = self.client.post(
+            "/api/sources",
+            json={"name": "Custom Reference", "code": "CUSTOM", "description": "A test source"},
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        section = self.client.post(
+            f"/api/sources/{created.json()['id']}/sections",
+            json={"name": "Trauma", "sort_order": 1},
+        )
+        self.assertEqual(section.status_code, 201, section.text)
+        duplicate = self.client.post(
+            f"/api/sources/{created.json()['id']}/sections",
+            json={"name": "Trauma", "sort_order": 2},
+        )
+        self.assertEqual(duplicate.status_code, 409, duplicate.text)
+        updated_source = self.client.patch(
+            f"/api/sources/{created.json()['id']}",
+            json={"name": "Custom Reference Updated"},
+        )
+        self.assertEqual(updated_source.status_code, 200, updated_source.text)
+        updated_section = self.client.patch(
+            f"/api/sources/sections/{section.json()['id']}",
+            json={"name": "Foot & Ankle", "sort_order": 2},
+        )
+        self.assertEqual(updated_section.status_code, 200, updated_section.text)
+        deleted_section = self.client.delete(f"/api/sources/sections/{section.json()['id']}")
+        self.assertEqual(deleted_section.status_code, 200, deleted_section.text)
+        deleted_source = self.client.delete(f"/api/sources/{created.json()['id']}")
+        self.assertEqual(deleted_source.status_code, 200, deleted_source.text)
+
+    def test_pdf_source_autotagging_and_practice_source_filters(self) -> None:
+        tables_before_learning_import = set(Base.metadata.tables)
+        from app.models.learning import UserMcqSpacedRepetition
+
+        self.learning_table = UserMcqSpacedRepetition.__table__
+        self.learning_tables_added = set(Base.metadata.tables) - tables_before_learning_import
+        UserMcqSpacedRepetition.__table__.create(self.engine)
+        self.role = UserRole.SUPER_ADMIN
+        source = self.client.post(
+            "/api/sources",
+            json={"name": "Orthobullets", "code": "ORTHOBULLETS"},
+        )
+        self.assertEqual(source.status_code, 201, source.text)
+        source_id = source.json()["id"]
+        section = self.client.post(
+            f"/api/sources/{source_id}/sections",
+            json={"name": "Trauma", "sort_order": 1},
+        )
+        self.assertEqual(section.status_code, 201, section.text)
+        section_id = section.json()["id"]
+        other_section = self.client.post(
+            f"/api/sources/{source_id}/sections",
+            json={"name": "Spine", "sort_order": 2},
+        )
+        self.assertEqual(other_section.status_code, 201, other_section.text)
+        with self.session_factory() as db:
+            upload = PdfUpload(
+                filename="sources.pdf",
+                file_size_bytes=100,
+                uploaded_by=self.user_ids[UserRole.SUPER_ADMIN],
+                status="completed",
+            )
+            db.add(upload)
+            db.commit()
+            upload_id = upload.id
+
+        self.role = UserRole.AUTHORIZED_EDITOR
+        item = {
+            "category_id": None,
+            "source_id": source_id,
+            "source_section_id": section_id,
+            "reference_detail": "Chapter 2, page 17",
+            "question_text": "Which option best identifies the source-tagged fracture?",
+            "options": {"A": "Pattern one", "B": "Pattern two"},
+            "correct_option": "A",
+            "status": "published",
+            "selected": True,
+            "question_image_url": "https://images.example.test/source-question.png",
+        }
+        imported = self.client.post(
+            "/api/pdf/import",
+            json={"upload_id": upload_id, "items": [item]},
+        )
+        self.assertEqual(imported.status_code, 201, imported.text)
+        with self.session_factory() as db:
+            mcq = db.scalar(select(MCQ).where(MCQ.question_text == item["question_text"]))
+            self.assertEqual(mcq.category_id, self.category_id)
+            self.assertEqual(mcq.source_id, source_id)
+            self.assertEqual(mcq.source_section_id, section_id)
+            self.assertIn("Orthobullets", mcq.tags)
+            self.assertIn("Trauma", mcq.tags)
+            self.assertEqual(mcq.reference_detail, item["reference_detail"])
+            self.assertEqual(mcq.question_image_url, item["question_image_url"])
+
+        self.role = UserRole.SUPER_ADMIN
+        custom_source = self.client.post("/api/sources", json={"name": "Unmapped Reference"})
+        self.assertEqual(custom_source.status_code, 201, custom_source.text)
+        custom_section = self.client.post(
+            f"/api/sources/{custom_source.json()['id']}/sections",
+            json={"name": "Unmapped Topic", "sort_order": 1},
+        )
+        self.assertEqual(custom_section.status_code, 201, custom_section.text)
+        unmapped = self.client.post(
+            "/api/pdf/import",
+            json={
+                "upload_id": upload_id,
+                "items": [{
+                    **item,
+                    "question_text": "Which option belongs to an unmapped source topic?",
+                    "source_id": custom_source.json()["id"],
+                    "source_section_id": custom_section.json()["id"],
+                }],
+            },
+        )
+        self.assertEqual(unmapped.status_code, 422, unmapped.text)
+        self.assertIn("Unmapped Topic", unmapped.json()["detail"])
+
+        published = self.client.post(
+            "/api/mcqs",
+            json={
+                "category_id": None,
+                "source_id": source_id,
+                "source_section_id": section_id,
+                "question_text": "Which source-tagged question is published for practice?",
+                "options": {"A": "Correct", "B": "Incorrect"},
+                "correct_option": "A",
+                "publication_status": "published",
+            },
+        )
+        self.assertEqual(published.status_code, 201, published.text)
+        self.assertEqual(published.json()["category_id"], self.category_id)
+        unrelated = self.client.post(
+            "/api/mcqs",
+            json={
+                "category_id": self.category_id,
+                "question_text": "Which question is published without source tagging?",
+                "options": {"A": "Correct", "B": "Incorrect"},
+                "correct_option": "A",
+                "publication_status": "published",
+            },
+        )
+        self.assertEqual(unrelated.status_code, 201, unrelated.text)
+        self.role = UserRole.READER
+        with self.session_factory() as db:
+            practiced_mcq = db.get(MCQ, published.json()["id"])
+            db.add_all([
+                PracticeRecord(
+                    user_id=self.user_ids[UserRole.READER],
+                    mcq_id=practiced_mcq.id,
+                    category_id=self.category_id,
+                    selected_option="B",
+                    is_correct=False,
+                    answered_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+                ),
+                PracticeRecord(
+                    user_id=self.user_ids[UserRole.READER],
+                    mcq_id=practiced_mcq.id,
+                    category_id=self.category_id,
+                    selected_option="A",
+                    is_correct=True,
+                    answered_at=datetime.now(timezone.utc),
+                ),
+            ])
+            db.commit()
+        by_source = self.client.get(
+            "/api/mcqs/practice-session",
+            params={"source_id": source_id, "count": 10},
+        )
+        self.assertEqual(by_source.status_code, 200, by_source.text)
+        self.assertEqual([row["id"] for row in by_source.json()["items"]], [published.json()["id"]])
+        by_section = self.client.get(
+            "/api/mcqs/practice-session",
+            params={"source_id": source_id, "source_section_id": section_id, "count": 10},
+        )
+        self.assertEqual([row["id"] for row in by_section.json()["items"]], [published.json()["id"]])
+        by_empty_section = self.client.get(
+            "/api/mcqs/practice-session",
+            params={"source_id": source_id, "source_section_id": other_section.json()["id"], "count": 10},
+        )
+        self.assertEqual(by_empty_section.json()["items"], [])
+        summary = self.client.get("/api/sources")
+        self.assertEqual(summary.status_code, 200, summary.text)
+        trauma = next(row for row in summary.json() if row["id"] == source_id)
+        self.assertEqual(trauma["total_mcqs"], 1)
+        self.assertEqual(trauma["practiced_count"], 1)
+        self.assertEqual(trauma["accuracy_percent"], 0.0)
+        self.assertEqual(trauma["sections"][0]["total_mcqs"], 1)
+
+    def test_source_section_synonyms_resolve_only_to_configured_categories(self) -> None:
+        self.role = UserRole.SUPER_ADMIN
+        categories_by_code = {"TRM": self.category_id}
+        with self.session_factory() as db:
+            for index, code in enumerate(
+                ("SPN", "SHL", "KNE", "PED", "JNT", "ARP", "HND", "FNA", "ONC", "BSC", "SPT"),
+                start=2,
+            ):
+                category = Category(
+                    name=f"Mapping Category {code}",
+                    slug=f"mapping-category-{code.lower()}",
+                    short_code=code,
+                    description=code,
+                    display_order=index,
+                )
+                db.add(category)
+                db.flush()
+                categories_by_code[code] = category.id
+            upload = PdfUpload(
+                filename="source-map.pdf",
+                file_size_bytes=100,
+                uploaded_by=self.user_ids[UserRole.SUPER_ADMIN],
+                status="completed",
+            )
+            db.add(upload)
+            db.commit()
+            upload_id = upload.id
+
+        source = self.client.post("/api/sources", json={"name": "Mapping Source"})
+        self.assertEqual(source.status_code, 201, source.text)
+        expected = {
+            "Trauma": "TRM",
+            "Spine": "SPN",
+            "Shoulder & Elbow": "SHL",
+            "Knee & Sports": "KNE",
+            "Pediatrics": "PED",
+            "Recon": "JNT",
+            "Hand": "HND",
+            "Hand and Wrist": "HND",
+            "Foot & Ankle": "FNA",
+            "Foot and Ankle": "FNA",
+            "Pathology": "ONC",
+            "Oncology": "ONC",
+            "Basic Science": "BSC",
+            "Anatomy": "BSC",
+            "Total Joint Preservation and Arthroplasty": "JNT",
+            "Sports Medicine": "SPT",
+            "Shoulder and Elbow": "SHL",
+        }
+        items = []
+        expected_by_question = {}
+        for index, (section_name, category_code) in enumerate(expected.items(), start=1):
+            section = self.client.post(
+                f"/api/sources/{source.json()['id']}/sections",
+                json={"name": section_name, "sort_order": index},
+            )
+            self.assertEqual(section.status_code, 201, section.text)
+            question = f"Mapped section question {index} verifies category resolution."
+            expected_by_question[question] = category_code
+            items.append({
+                "category_id": None,
+                "source_id": source.json()["id"],
+                "source_section_id": section.json()["id"],
+                "question_text": question,
+                "options": {"A": "First", "B": "Second"},
+                "correct_option": "A",
+                "status": "published",
+                "selected": True,
+            })
+
+        imported = self.client.post(
+            "/api/pdf/import",
+            json={"upload_id": upload_id, "items": items},
+        )
+        self.assertEqual(imported.status_code, 201, imported.text)
+        with self.session_factory() as db:
+            imported_mcqs = db.scalars(
+                select(MCQ).where(MCQ.question_text.in_(expected_by_question))
+            ).all()
+            resolved = {
+                mcq.question_text: db.get(Category, mcq.category_id).short_code
+                for mcq in imported_mcqs
+            }
+        self.assertEqual(resolved, expected_by_question)
 
 
 if __name__ == "__main__":

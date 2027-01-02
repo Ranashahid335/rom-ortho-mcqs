@@ -119,6 +119,40 @@ class Topic(Base):
     children: Mapped[list["Topic"]] = relationship(back_populates="parent")
 
 
+class McqSource(Base):
+    __tablename__ = "mcq_sources"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    name: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
+    code: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    sections: Mapped[list["McqSourceSection"]] = relationship(
+        back_populates="source", cascade="all, delete-orphan", order_by="McqSourceSection.sort_order"
+    )
+    mcqs: Mapped[list["MCQ"]] = relationship(back_populates="source")
+
+
+class McqSourceSection(Base):
+    __tablename__ = "mcq_source_sections"
+    __table_args__ = (
+        UniqueConstraint("source_id", "name", name="uq_mcq_source_section_name"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    source_id: Mapped[str] = mapped_column(
+        ForeignKey("mcq_sources.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    source: Mapped["McqSource"] = relationship(back_populates="sections")
+    mcqs: Mapped[list["MCQ"]] = relationship(back_populates="source_section")
+
+
 class MCQ(Base):
     __tablename__ = "mcqs"
     __table_args__ = (
@@ -127,6 +161,17 @@ class MCQ(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id", ondelete="RESTRICT"), nullable=False, index=True)
+    source_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("mcq_sources.id", ondelete="SET NULL", name="fk_mcqs_source_id"),
+        nullable=True,
+        index=True,
+    )
+    source_section_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("mcq_source_sections.id", ondelete="SET NULL", name="fk_mcqs_source_section_id"),
+        nullable=True,
+        index=True,
+    )
+    reference_detail: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     question_text: Mapped[str] = mapped_column(Text, nullable=False)
     options: Mapped[dict] = mapped_column(JSON, nullable=False)  # {"A": "...", "B": "...", "C": "...", "D": "...", ...}
     correct_option: Mapped[str] = mapped_column(String(4), nullable=False)  # "A", "B", "C", "D", or "E"
@@ -181,6 +226,8 @@ class MCQ(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
     category: Mapped["Category"] = relationship(back_populates="mcqs")
+    source: Mapped[Optional["McqSource"]] = relationship(back_populates="mcqs")
+    source_section: Mapped[Optional["McqSourceSection"]] = relationship(back_populates="mcqs")
     creator: Mapped[Optional["User"]] = relationship(back_populates="mcqs_created", foreign_keys=[created_by])
     source_pdf: Mapped[Optional["PdfUpload"]] = relationship(back_populates="imported_mcqs")
     topic: Mapped[Optional["Topic"]] = relationship()

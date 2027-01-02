@@ -9,10 +9,79 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models.entities import Category, DifficultyLevel, MCQ, McqStatus, User, UserRole
+from app.models.entities import (
+    Category,
+    DifficultyLevel,
+    MCQ,
+    McqSource,
+    McqSourceSection,
+    McqStatus,
+    User,
+    UserRole,
+)
 from app.utils.security import hash_password
 
 logger = logging.getLogger("rom.seed")
+
+SOURCE_SECTIONS = {
+    "Orthobullets": [
+        "Trauma",
+        "Spine",
+        "Shoulder & Elbow",
+        "Knee & Sports",
+        "Pediatrics",
+        "Recon",
+        "Hand",
+        "Foot & Ankle",
+        "Pathology",
+        "Basic Science",
+        "Anatomy",
+    ],
+    "AAOS": [
+        "Spine",
+        "Hand and Wrist",
+        "Total Joint Preservation and Arthroplasty",
+        "Basic Science",
+        "Shoulder and Elbow",
+        "Trauma",
+        "Foot and Ankle",
+        "Sports Medicine",
+        "Pediatrics",
+        "Oncology",
+    ],
+}
+
+
+def seed_source_references(db: Session) -> None:
+    """Create baseline sources/sections without overwriting administrator edits."""
+    source_codes = {"Orthobullets": "ORTHOBULLETS", "AAOS": "AAOS"}
+    for source_name, section_names in SOURCE_SECTIONS.items():
+        source = db.scalar(select(McqSource).where(McqSource.name == source_name))
+        if source is None:
+            source = McqSource(
+                name=source_name,
+                code=source_codes[source_name],
+                description=f"Orthopaedic educational reference: {source_name}.",
+                is_active=True,
+            )
+            db.add(source)
+            db.flush()
+        existing_names = set(
+            db.scalars(
+                select(McqSourceSection.name).where(McqSourceSection.source_id == source.id)
+            ).all()
+        )
+        for index, section_name in enumerate(section_names, start=1):
+            if section_name not in existing_names:
+                db.add(
+                    McqSourceSection(
+                        source_id=source.id,
+                        name=section_name,
+                        sort_order=index,
+                        is_active=True,
+                    )
+                )
+    db.commit()
 
 # Fifteen foundational categories; R2 also adds General Orthopaedics.
 ORTHO_CATEGORIES = [

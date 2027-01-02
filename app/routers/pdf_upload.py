@@ -28,6 +28,7 @@ from app.schemas.dto import PdfBulkImportRequest
 from app.services.mcq_parser import parse_mcqs_from_text, question_numbers_from_text
 from app.services.image_storage import upload_image_to_supabase
 from app.services.pdf_extractor import EmbeddedImage, extract_text_from_pdf, is_ocr_available
+from app.services.source_mapping import resolve_mcq_source, source_tags
 from app.utils.audit import log_audit
 from app.utils.deps import require_editor_or_admin
 from app.utils.text_normalize import normalize_mcq_stem
@@ -251,7 +252,6 @@ def import_staged_mcqs(
     if not payload.items:
         raise HTTPException(status_code=400, detail="No MCQs selected for import.")
 
-    valid_cat_ids = set(db.scalars(select(Category.id)).all())
     editor_is_admin = editor.role == UserRole.SUPER_ADMIN
     existing_stems = {
         stem
@@ -271,17 +271,22 @@ def import_staged_mcqs(
             if is_duplicate:
                 skipped_duplicates += 1
             continue
-        if item.category_id not in valid_cat_ids:
+        try:
+            category_id, source, source_section = resolve_mcq_source(
+                db, item.source_id, item.source_section_id, item.category_id
+            )
+        except HTTPException as exc:
+            detail = exc.detail
             raise HTTPException(
                 status_code=422,
-                detail=f"Selected MCQ row {row_number} has unmatched category_id {item.category_id}. Choose a valid category.",
-            )
+                detail=f"Selected MCQ row {row_number}: {detail}",
+            ) from exc
         if item.topic_id is not None:
             topic = db.get(Topic, item.topic_id)
-            if not topic or topic.category_id != item.category_id:
+            if not topic or topic.category_id != category_id:
                 raise HTTPException(
                     status_code=422,
-                    detail=f"Selected MCQ row {row_number} has a topic that does not belong to category_id {item.category_id}.",
+                    detail=f"Selected MCQ row {row_number} has a topic that does not belong to category_id {category_id}.",
                 )
         if is_duplicate and not item.allow_duplicate:
             skipped_duplicates += 1
@@ -301,7 +306,10 @@ def import_staged_mcqs(
             "published" if editor_is_admin and item.status.value == "published" else "pending"
         )
         mcq = MCQ(
-                category_id=item.category_id,
+                category_id=category_id,
+                source_id=source.id if source else None,
+                source_section_id=source_section.id if source_section else None,
+                reference_detail=(item.reference_detail or "").strip() or None,
                 topic_id=item.topic_id,
                 question_text=item.question_text.strip(),
                 options=cleaned_opts,
@@ -312,7 +320,7 @@ def import_staged_mcqs(
                 explanation_image_url=item.explanation_image_url,
                 difficulty=item.difficulty,
                 status=McqStatus.PUBLISHED if publication_status == "published" else McqStatus.DRAFT,
-                tags=["pdf-import"],
+                tags=source_tags(["pdf-import"], source, source_section),
                 option_a_explanation=item.option_a_explanation,
                 option_b_explanation=item.option_b_explanation,
                 option_c_explanation=item.option_c_explanation,

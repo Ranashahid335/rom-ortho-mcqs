@@ -109,7 +109,10 @@ class CategoryOut(BaseModel):
 # ---- MCQs ----
 
 class McqBase(BaseModel):
-    category_id: int
+    category_id: Optional[int] = None
+    source_id: Optional[str] = None
+    source_section_id: Optional[str] = None
+    reference_detail: Optional[str] = Field(default=None, max_length=255)
     question_text: str = Field(..., min_length=8)
     options: Dict[str, str]
     correct_option: str = Field(..., min_length=1, max_length=2)
@@ -162,6 +165,9 @@ class McqCreate(McqBase):
 
 class McqUpdate(BaseModel):
     category_id: Optional[int] = None
+    source_id: Optional[str] = None
+    source_section_id: Optional[str] = None
+    reference_detail: Optional[str] = Field(default=None, max_length=255)
     question_text: Optional[str] = Field(default=None, min_length=8)
     options: Optional[Dict[str, str]] = None
     correct_option: Optional[str] = None
@@ -236,7 +242,10 @@ class ExamSubmitRequest(BaseModel):
 # ---- PDF Bulk Import ----
 
 class PdfImportItem(BaseModel):
-    category_id: int
+    category_id: Optional[int] = None
+    source_id: Optional[str] = None
+    source_section_id: Optional[str] = None
+    reference_detail: Optional[str] = Field(default=None, max_length=255)
     topic_id: Optional[int] = None
     question_text: str = Field(..., min_length=8)
     options: Dict[str, str]

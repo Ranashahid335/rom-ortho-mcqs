@@ -17,6 +17,7 @@
     "/exam": "Mock Exam",
     "/bank": "MCQ Bank",
     "/upload": "PDF / OCR Import",
+    "/sources": "Sources & References",
     "/analytics": "Analytics & History",
     "/admin": "Admin & RBAC",
   };
@@ -32,6 +33,7 @@
     user: null,
     categories: [],
     topics: [],
+    sources: [],
     route: "/",
     dbHealthy: true,
     deferredInstallPrompt: null,
@@ -41,7 +43,14 @@
       items: [],
       idx: 0,
       answers: {}, // mcq_id -> { selected, is_correct }
-      config: { category_ids: [], difficulty: "", count: 10, mode: "all" },
+      config: {
+        category_ids: [],
+        source_id: "",
+        source_section_id: "",
+        difficulty: "",
+        count: 10,
+        mode: "all",
+      },
     },
     // Mock exam session
     exam: {
@@ -118,6 +127,36 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  function sourceSectionCategoryCode(name) {
+    const key = String(name || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+    return ({
+      trauma: "TRM",
+      spine: "SPN",
+      "shoulder and elbow": "SHL",
+      "knee and sports": "KNE",
+      pediatrics: "PED",
+      paediatrics: "PED",
+      recon: "JNT",
+      hand: "HND",
+      "hand and wrist": "HND",
+      "foot and ankle": "FNA",
+      pathology: "ONC",
+      oncology: "ONC",
+      "basic science": "BSC",
+      anatomy: "BSC",
+      "total joint preservation and arthroplasty": "JNT",
+      "sports medicine": "SPT",
+    })[key] || "";
+  }
+
+  function sourceSectionCategory(name) {
+    const categoryCode = sourceSectionCategoryCode(name);
+    const candidates = categoryCode === "JNT" ? ["JNT", "ARP"] : [categoryCode];
+    return candidates
+      .map((code) => state.categories.find((category) => category.short_code === code))
+      .find(Boolean);
   }
 
   function clinicalImage(url, label, zoom = true) {
@@ -374,6 +413,11 @@
     state.categories = await api("/api/categories");
   }
 
+  async function loadSources() {
+    state.sources = await api("/api/sources");
+    return state.sources;
+  }
+
   async function enterApp(initialRoute) {
     applyUserChrome();
     $("#auth-screen").classList.add("hidden");
@@ -430,6 +474,7 @@
   }
 
   function navigate(route, push = true) {
+    if (route === "/learn" || route === "/learning") route = "/sources";
     if ((route === "/upload" && !isEditorOrAdmin()) || (route === "/admin" && !isSuperAdmin())) {
       toast("You do not have permission to access that section.", "error");
       route = "/";
@@ -485,6 +530,9 @@
         break;
       case "/upload":
         renderUpload();
+        break;
+      case "/sources":
+        renderSources();
         break;
       case "/analytics":
         renderAnalytics();
@@ -719,6 +767,8 @@
     if (cfg.mode !== "revision" && cfg.category_ids.length) {
       params.set("category_ids", cfg.category_ids.join(","));
     }
+    if (cfg.mode !== "revision" && cfg.source_id) params.set("source_id", cfg.source_id);
+    if (cfg.mode !== "revision" && cfg.source_section_id) params.set("source_section_id", cfg.source_section_id);
     if (cfg.difficulty) params.set("difficulty", cfg.difficulty);
 
     try {
@@ -1495,6 +1545,168 @@
     $("#er-stats-btn").addEventListener("click", () => navigate("/analytics"));
   }
 
+  // ---------- View: Sources & References ----------
+
+  async function renderSources() {
+    const root = $("#view-root");
+    root.innerHTML = `<div class="empty-state">Loading Sources &amp; References…</div>`;
+    try {
+      await loadSources();
+      root.innerHTML = `
+        <section class="hero-strip">
+          <div>
+            <h2>Sources &amp; References</h2>
+            <p>Explore questions by educational source and source sub-section.</p>
+          </div>
+        </section>
+        ${isSuperAdmin() ? `
+          <details class="card" style="margin:16px 0;">
+            <summary style="cursor:pointer;font-weight:700;">+ Add Source / Sub-Section</summary>
+            <form id="source-create-form" class="form-grid-2" style="margin-top:14px;">
+              <div class="field"><label for="source-name">Source name</label><input id="source-name" required maxlength="160" /></div>
+              <div class="field"><label for="source-code">Code (optional)</label><input id="source-code" maxlength="40" /></div>
+              <div class="field" style="grid-column:1/-1;"><label for="source-description">Description (optional)</label><textarea id="source-description"></textarea></div>
+              <button type="submit" class="btn btn-primary">Add Source</button>
+            </form>
+            <form id="source-section-create-form" class="form-grid-2" style="margin-top:18px;">
+              <div class="field"><label for="source-section-parent">Source</label><select id="source-section-parent" required>${state.sources.map((source) => `<option value="${esc(source.id)}">${esc(source.name)}</option>`).join("")}</select></div>
+              <div class="field"><label for="source-section-name">Sub-section name</label><input id="source-section-name" required maxlength="160" /></div>
+              <div class="field"><label for="source-section-order">Display order</label><input id="source-section-order" type="number" min="0" value="0" /></div>
+              <button type="submit" class="btn btn-secondary">Add Sub-Section</button>
+            </form>
+          </details>` : ""}
+        <div class="source-catalog">
+          ${state.sources.length ? state.sources.map((source) => `
+            <details class="card" style="margin-bottom:14px;">
+              <summary style="cursor:pointer;">
+                <strong>${esc(source.name)}</strong>
+                <span class="muted"> · ${source.total_mcqs} MCQs · ${source.practiced_count} practiced · ${source.accuracy_percent}% accuracy</span>
+                ${isSuperAdmin() ? `<span style="float:right;display:flex;gap:6px;"><button type="button" class="btn btn-secondary btn-sm" data-source-edit="${esc(source.id)}">Edit</button><button type="button" class="btn btn-danger btn-sm" data-source-delete="${esc(source.id)}">Delete</button></span>` : ""}
+              </summary>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:14px 0;">
+                <p class="muted">${esc(source.description || "")}</p>
+                <button type="button" class="btn btn-primary btn-sm" data-source-practice="${esc(source.id)}">Practice All ${esc(source.name)}</button>
+              </div>
+              <div class="mcq-list">
+                ${source.sections.map((section) => `
+                  <div class="mcq-item-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                    <div><strong>${esc(section.name)}</strong><div class="muted">${section.total_mcqs} MCQs · ${section.practiced_count} practiced · ${section.accuracy_percent}% accuracy</div></div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-secondary btn-sm" data-section-practice="${esc(section.id)}" data-section-source="${esc(source.id)}">Practice</button>
+                      ${isSuperAdmin() ? `<button type="button" class="btn btn-secondary btn-sm" data-section-edit="${esc(section.id)}">Edit</button><button type="button" class="btn btn-danger btn-sm" data-section-delete="${esc(section.id)}">Delete</button>` : ""}
+                    </div>
+                  </div>`).join("") || `<p class="muted">No active sub-sections.</p>`}
+              </div>
+            </details>`).join("") : `<div class="card empty-state"><h3>No active sources</h3></div>`}
+        </div>
+      `;
+
+      $("#source-create-form")?.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        try {
+          await api("/api/sources", {
+            method: "POST",
+            body: {
+              name: $("#source-name").value.trim(),
+              code: $("#source-code").value.trim() || null,
+              description: $("#source-description").value.trim() || null,
+            },
+          });
+          toast("Source added.", "success");
+          renderSources();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+      $("#source-section-create-form")?.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const sourceId = $("#source-section-parent").value;
+        if (!sourceId) return toast("Add a source before adding a sub-section.", "error");
+        try {
+          await api(`/api/sources/${sourceId}/sections`, {
+            method: "POST",
+            body: {
+              name: $("#source-section-name").value.trim(),
+              sort_order: Number($("#source-section-order").value) || 0,
+            },
+          });
+          toast("Sub-section added.", "success");
+          renderSources();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+      $$("[data-source-practice]").forEach((button) => button.addEventListener("click", () => {
+        startSourcePractice(button.dataset.sourcePractice, "");
+      }));
+      $$("[data-section-practice]").forEach((button) => button.addEventListener("click", () => {
+        startSourcePractice(button.dataset.sectionSource, button.dataset.sectionPractice);
+      }));
+      $$("[data-source-edit]").forEach((button) => button.addEventListener("click", async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const source = state.sources.find((item) => item.id === button.dataset.sourceEdit);
+        const name = window.prompt("Source name", source?.name || "");
+        if (name === null) return;
+        try {
+          await api(`/api/sources/${button.dataset.sourceEdit}`, { method: "PATCH", body: { name: name.trim() } });
+          renderSources();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      }));
+      $$("[data-source-delete]").forEach((button) => button.addEventListener("click", async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!window.confirm("Delete this source and all of its sub-sections? MCQ source links will be cleared.")) return;
+        try {
+          await api(`/api/sources/${button.dataset.sourceDelete}`, { method: "DELETE" });
+          toast("Source deleted.", "success");
+          renderSources();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      }));
+      $$("[data-section-edit]").forEach((button) => button.addEventListener("click", async () => {
+        const section = state.sources.flatMap((source) => source.sections).find((item) => item.id === button.dataset.sectionEdit);
+        const name = window.prompt("Sub-section name", section?.name || "");
+        if (name === null) return;
+        try {
+          await api(`/api/sources/sections/${button.dataset.sectionEdit}`, {
+            method: "PATCH",
+            body: { name: name.trim() },
+          });
+          renderSources();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      }));
+      $$("[data-section-delete]").forEach((button) => button.addEventListener("click", async () => {
+        if (!window.confirm("Delete this sub-section? Linked MCQs will keep their source but lose the sub-section.")) return;
+        try {
+          await api(`/api/sources/sections/${button.dataset.sectionDelete}`, { method: "DELETE" });
+          toast("Sub-section deleted.", "success");
+          renderSources();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      }));
+    } catch (err) {
+      root.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  }
+
+  function startSourcePractice(sourceId, sourceSectionId) {
+    state.practice.active = false;
+    state.practice.config.mode = "all";
+    state.practice.config.category_ids = [];
+    state.practice.config.source_id = sourceId;
+    state.practice.config.source_section_id = sourceSectionId;
+    state.practice.config.count = 10;
+    navigate("/practice");
+    startPracticeSession();
+  }
+
   // ---------- View: MCQ Bank ----------
 
   async function renderBank() {
@@ -1504,6 +1716,12 @@
       state.topics = await api("/api/categories/topics");
     } catch (err) {
       state.topics = [];
+    }
+    try {
+      await loadSources();
+    } catch (err) {
+      state.sources = [];
+      toast(`Could not load sources: ${err.message}`, "error");
     }
     root.innerHTML = `
       <div class="card" style="margin-bottom:16px;">
@@ -1700,6 +1918,9 @@
                   .join("")}
               </div>
               <div class="mcq-metadata-line">${[
+                m.source_name && `Source: ${m.source_name}`,
+                m.source_section_name && `Sub-section: ${m.source_section_name}`,
+                m.reference_detail && `Reference detail: ${m.reference_detail}`,
                 m.subtopic && `Subtopic: ${m.subtopic}`,
                 m.reference_book && `${m.reference_book}${m.book_edition ? ` (${m.book_edition})` : ""}${m.chapter_page ? ` · ${m.chapter_page}` : ""}`,
                 m.exam_source && `${m.exam_source}${m.exam_year ? ` ${m.exam_year}` : ""}`,
@@ -1815,11 +2036,28 @@
       <form id="mcq-modal-form">
         <div class="field">
           <label for="m-cat">Orthopaedic Category</label>
-          <select id="m-cat" required>
+          <select id="m-cat">
+            <option value="" ${!mcq?.category_id ? "selected" : ""}>Auto-map from sub-section</option>
             ${state.categories
               .map((c) => `<option value="${c.id}" ${mcq && mcq.category_id === c.id ? "selected" : ""}>${esc(c.short_code)} · ${esc(c.name)}</option>`)
               .join("")}
           </select>
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="m-source">Source</label>
+            <select id="m-source">
+              <option value="">No source</option>
+              ${state.sources.map((source) => `<option value="${esc(source.id)}" ${mcq?.source_id === source.id ? "selected" : ""}>${esc(source.name)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label for="m-source-section">Source sub-section</label>
+            <select id="m-source-section">
+              <option value="">No sub-section</option>
+              ${state.sources.flatMap((source) => source.sections.map((section) => ({ ...section, source_name: source.name }))).map((section) => `<option value="${esc(section.id)}" data-source-id="${esc(section.source_id)}" ${mcq?.source_section_id === section.id ? "selected" : ""}>${esc(section.source_name)} · ${esc(section.name)}</option>`).join("")}
+            </select>
+          </div>
         </div>
         <div class="field">
           <label for="m-stem">Question Stem</label>
@@ -1888,6 +2126,7 @@
           <summary>Publication, exam source &amp; authorship metadata</summary>
           <div class="form-grid-2">
             <div class="field"><label for="m-reference-book">Reference book</label><input id="m-reference-book" maxlength="255" value="${esc(mcq?.reference_book || "")}" /></div>
+            <div class="field"><label for="m-reference-detail">Reference detail</label><input id="m-reference-detail" maxlength="255" value="${esc(mcq?.reference_detail || "")}" /></div>
             <div class="field"><label for="m-book-edition">Book edition</label><input id="m-book-edition" maxlength="80" value="${esc(mcq?.book_edition || "")}" /></div>
             <div class="field"><label for="m-chapter-page">Chapter / page</label><input id="m-chapter-page" maxlength="120" value="${esc(mcq?.chapter_page || "")}" /></div>
             <div class="field"><label for="m-exam-source">Exam source</label><input id="m-exam-source" maxlength="160" value="${esc(mcq?.exam_source || "")}" /></div>
@@ -1903,6 +2142,25 @@
     );
 
     bindImageControls($("#mcq-modal-form"));
+    const filterSourceSections = () => {
+      const sourceId = $("#m-source").value;
+      const sectionSelect = $("#m-source-section");
+      const selectedSection = sectionSelect.value;
+      $$("#m-source-section option[data-source-id]").forEach((option) => {
+        option.hidden = !sourceId || option.dataset.sourceId !== sourceId;
+      });
+      if (selectedSection && sectionSelect.selectedOptions[0]?.hidden) sectionSelect.value = "";
+    };
+    $("#m-source").addEventListener("change", filterSourceSections);
+    $("#m-source-section").addEventListener("change", () => {
+      const section = state.sources.flatMap((source) => source.sections).find((item) => item.id === $("#m-source-section").value);
+      const category = sourceSectionCategory(section?.name);
+      if (category) {
+        if ($("#m-cat").value !== String(category.id)) $("#m-topic").value = "";
+        $("#m-cat").value = String(category.id);
+      }
+    });
+    filterSourceSections();
     $("#m-cancel").addEventListener("click", closeModal);
     $("#mcq-modal-form").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -1912,7 +2170,10 @@
         if (v) options[k] = v;
       });
       const payload = {
-        category_id: Number($("#m-cat").value),
+        category_id: $("#m-cat").value ? Number($("#m-cat").value) : null,
+        source_id: $("#m-source").value || null,
+        source_section_id: $("#m-source-section").value || null,
+        reference_detail: $("#m-reference-detail").value.trim() || null,
         question_text: $("#m-stem").value.trim(),
         options,
         correct_option: $("#m-correct").value,
@@ -1963,6 +2224,12 @@
     } catch (err) {
       state.topics = [];
       toast(`Could not load topic taxonomy: ${err.message}`, "error");
+    }
+    try {
+      await loadSources();
+    } catch (err) {
+      state.sources = [];
+      toast(`Could not load sources: ${err.message}`, "error");
     }
     root.innerHTML = `
       <div class="card" style="margin-bottom:20px;">
@@ -2096,11 +2363,19 @@
                     ${m.answer_detected ? `<span class="badge badge-easy">Key: ${esc(m.correct_option)}</span>` : `<span class="badge badge-medium">Verify Key</span>`}
                     ${m.is_duplicate ? `<span class="badge badge-hard">Duplicate</span>` : ""}
                   </label>
-                  <select class="input st-cat" required style="max-width:260px;padding:6px 10px;">
-                    <option value="" ${m.suggested_category_id == null ? "selected" : ""}>Choose category</option>
+                  <select class="input st-cat" style="max-width:260px;padding:6px 10px;">
+                    <option value="" ${m.suggested_category_id == null ? "selected" : ""}>Auto-map from sub-section / choose category</option>
                     ${state.categories
                       .map((c) => `<option value="${c.id}" ${c.id === m.suggested_category_id ? "selected" : ""}>${esc(c.short_code)} · ${esc(c.name)}</option>`)
                       .join("")}
+                  </select>
+                  <select class="input st-source" style="max-width:220px;padding:6px 10px;">
+                    <option value="">No source</option>
+                    ${state.sources.map((source) => `<option value="${esc(source.id)}">${esc(source.name)}</option>`).join("")}
+                  </select>
+                  <select class="input st-source-section" style="max-width:260px;padding:6px 10px;">
+                    <option value="">No sub-section</option>
+                    ${state.sources.flatMap((source) => source.sections.map((section) => ({ ...section, source_name: source.name }))).map((section) => `<option value="${esc(section.id)}" data-source-id="${esc(section.source_id)}">${esc(section.source_name)} · ${esc(section.name)}</option>`).join("")}
                   </select>
                   <select class="input st-topic" style="max-width:260px;padding:6px 10px;">
                     <option value="">No topic</option>
@@ -2117,6 +2392,7 @@
                   <div class="field"><label>Reference book</label><input class="st-reference-book" maxlength="255" value="${esc(m.reference_book || "")}" /></div>
                   <div class="field"><label>Book edition</label><input class="st-book-edition" maxlength="80" value="${esc(m.book_edition || "")}" /></div>
                   <div class="field"><label>Chapter / page</label><input class="st-chapter-page" maxlength="120" value="${esc(m.chapter_page || "")}" /></div>
+                  <div class="field"><label>Reference detail</label><input class="st-reference-detail" maxlength="255" value="${esc(m.reference_detail || "")}" /></div>
                   <div class="field"><label>Exam source</label><input class="st-exam-source" maxlength="160" value="${esc(m.exam_source || "")}" /></div>
                   <div class="field"><label>Exam year</label><input class="st-exam-year" type="number" min="1900" max="2200" value="${esc(m.exam_year || "")}" /></div>
                   <div class="field"><label>Author</label><input class="st-author" maxlength="160" value="${esc(m.author || state.user?.full_name || "")}" /></div>
@@ -2159,9 +2435,28 @@
 
     bindImageControls(area);
     $$(".staging-card", area).forEach((card) => {
+      const sourceSelect = $(".st-source", card);
+      const sectionSelect = $(".st-source-section", card);
+      const filterSections = () => {
+        $$(".st-source-section option[data-source-id]", card).forEach((option) => {
+          option.hidden = !sourceSelect.value || option.dataset.sourceId !== sourceSelect.value;
+        });
+        if (sectionSelect.selectedOptions[0]?.hidden) sectionSelect.value = "";
+      };
+      sourceSelect.addEventListener("change", filterSections);
+      sectionSelect.addEventListener("change", () => {
+        const section = state.sources.flatMap((source) => source.sections).find((item) => item.id === sectionSelect.value);
+        const category = sourceSectionCategory(section?.name);
+        if (category) {
+          $(".st-cat", card).value = String(category.id);
+          $(".st-cat", card).dispatchEvent(new Event("change"));
+        }
+      });
+      filterSections();
       $(".st-cat", card).addEventListener("change", (event) => {
         const categoryId = Number(event.target.value);
         const topicSelect = $(".st-topic", card);
+        topicSelect.value = "";
         topicSelect.innerHTML = `<option value="">No topic</option>${state.topics.filter((topic) => topic.category_id === categoryId).map((topic) => `<option value="${topic.id}">${topic.parent_id ? "↳ " : ""}${esc(topic.name)}</option>`).join("")}`;
       });
     });
@@ -2174,7 +2469,7 @@
       let missingCategoryRow = null;
       $$(".staging-card", area).forEach((card) => {
         const selected = $(".st-keep", card).checked;
-        if (selected && !$(".st-cat", card).value && missingCategoryRow === null) {
+        if (selected && !$(".st-cat", card).value && !$(".st-source-section", card).value && missingCategoryRow === null) {
           missingCategoryRow = Number(card.dataset.sidx) + 1;
         }
         const options = {};
@@ -2183,7 +2478,10 @@
           if (val) options[inp.dataset.k] = val;
         });
         items.push({
-          category_id: Number($(".st-cat", card).value),
+          category_id: $(".st-cat", card).value ? Number($(".st-cat", card).value) : null,
+          source_id: $(".st-source", card).value || null,
+          source_section_id: $(".st-source-section", card).value || null,
+          reference_detail: $(".st-reference-detail", card).value.trim() || null,
           topic_id: $(".st-topic", card).value ? Number($(".st-topic", card).value) : null,
           question_text: $(".st-stem", card).value.trim(),
           options,

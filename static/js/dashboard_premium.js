@@ -114,7 +114,7 @@ window.ROMDashboardV2 = (() => {
             ${cl.in_progress_attempt_id
               ? `<button class="btn btn-sm btn-primary" onclick="ROMDashboardV2.navTo('${cl.in_progress_mode === "mock" ? "Exam" : "Practice"}')">Resume Session</button>`
               : `<button class="btn btn-sm btn-primary" onclick="ROMDashboardV2.launchPractice({categoryId:'${cl.last_category_id || ""}'})">Continue Practice</button>`}
-            <button class="btn btn-sm" onclick="ROMDashboardV2.navTo('Learn')">Revision Queue (${rev.total})</button>
+            <button class="btn btn-sm" onclick="ROMDashboardV2.launchPractice({mode:'revision'})">Revision Queue (${rev.total})</button>
           </div>
         </div>
       </div>
@@ -251,7 +251,7 @@ window.ROMDashboardV2 = (() => {
   function runRec(action, cid) {
     if (action === "practice_category") launchPractice({ categoryId: cid });
     else if (action === "practice_incorrect") launchPractice({ mode: "incorrect" });
-    else if (action === "open_learn") navTo("Learn");
+    else if (action === "open_learn") launchPractice({ mode: "revision" });
     else if (action === "open_exam") navTo("Exam");
     else navTo("Practice");
   }

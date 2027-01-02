@@ -19,6 +19,8 @@ from app.models.entities import (
     Category,
     DifficultyLevel,
     MCQ,
+    McqSource,
+    McqSourceSection,
     MCQReport,
     MCQVersion,
     McqStatus,
@@ -37,6 +39,7 @@ from app.schemas.dto import (
     PracticeAnswerRequest,
 )
 from app.services.image_storage import upload_image_to_supabase
+from app.services.source_mapping import resolve_mcq_source, source_tags
 from app.utils.audit import log_audit
 from app.utils.deps import get_current_user, require_editor_or_admin, require_super_admin
 from app.utils.text_normalize import normalize_mcq_stem
@@ -65,6 +68,11 @@ def _serialize_mcq(
         "status": mcq.status.value,
         "tags": mcq.tags or [],
         "reference": mcq.reference,
+        "reference_detail": mcq.reference_detail,
+        "source_id": mcq.source_id,
+        "source_name": mcq.source.name if mcq.source else None,
+        "source_section_id": mcq.source_section_id,
+        "source_section_name": mcq.source_section.name if mcq.source_section else None,
         "option_explanations": {
             "A": mcq.option_a_explanation,
             "B": mcq.option_b_explanation,
@@ -307,6 +315,8 @@ def list_mcqs(
 @router.get("/practice-session")
 def get_practice_session(
     category_ids: Optional[str] = None,
+    source_id: Optional[str] = None,
+    source_section_id: Optional[str] = None,
     difficulty: Optional[DifficultyLevel] = None,
     count: int = Query(default=15, ge=1, le=100),
     mode: str = Query(default="all", pattern="^(all|bookmarked|incorrect|revision)$"),
@@ -316,6 +326,10 @@ def get_practice_session(
     """Fetch randomized published MCQs for interactive Practice Mode."""
     bookmarked_ids = _bookmarked_set(db, current_user.id)
     stmt = select(MCQ).where(MCQ.status == McqStatus.PUBLISHED)
+    if source_id:
+        stmt = stmt.where(MCQ.source_id == source_id)
+    if source_section_id:
+        stmt = stmt.where(MCQ.source_section_id == source_section_id)
 
     revision_order: dict[str, int] | None = None
     revision_ids: set[str]
@@ -491,7 +505,7 @@ def export_mcqs_csv(
     writer.writerow([
         "id", "category", "difficulty", "status", "question_text",
         "option_A", "option_B", "option_C", "option_D", "option_E",
-        "correct_option", "explanation", "reference",
+        "correct_option", "explanation", "reference", "source", "source_section", "reference_detail",
     ])
     for m in rows:
         opts = m.options or {}
@@ -505,6 +519,9 @@ def export_mcqs_csv(
             m.correct_option,
             m.explanation,
             m.reference or "",
+            m.source.name if m.source else "",
+            m.source_section.name if m.source_section else "",
+            m.reference_detail or "",
         ])
     buf.seek(0)
     return StreamingResponse(
@@ -729,12 +746,15 @@ def create_mcq(
     db: Session = Depends(get_db),
     editor: User = Depends(require_editor_or_admin),
 ) -> dict:
-    cat = db.scalar(select(Category).where(Category.id == payload.category_id))
+    category_id, source, source_section = resolve_mcq_source(
+        db, payload.source_id, payload.source_section_id, payload.category_id
+    )
+    cat = db.get(Category, category_id)
     if not cat:
         raise HTTPException(status_code=404, detail="Category not found.")
     if payload.topic_id is not None:
         topic = db.get(Topic, payload.topic_id)
-        if not topic or topic.category_id != payload.category_id:
+        if not topic or topic.category_id != category_id:
             raise HTTPException(status_code=400, detail="Topic must belong to the selected subject.")
     if payload.correct_option not in payload.options:
         raise HTTPException(
@@ -777,7 +797,10 @@ def create_mcq(
     )
     now = utcnow()
     mcq = MCQ(
-        category_id=payload.category_id,
+        category_id=category_id,
+        source_id=source.id if source else None,
+        source_section_id=source_section.id if source_section else None,
+        reference_detail=(payload.reference_detail or "").strip() or None,
         question_text=payload.question_text.strip(),
         question_image_url=payload.question_image_url,
         explanation_image_url=payload.explanation_image_url,
@@ -787,7 +810,7 @@ def create_mcq(
         reference=(payload.reference or "").strip() or None,
         difficulty=payload.difficulty,
         status=McqStatus.PUBLISHED if publication_status == "published" else McqStatus.DRAFT,
-        tags=payload.tags or [],
+        tags=source_tags(payload.tags, source, source_section),
         option_a_explanation=payload.option_a_explanation,
         option_b_explanation=payload.option_b_explanation,
         option_c_explanation=payload.option_c_explanation,
@@ -839,6 +862,60 @@ def update_mcq(
     target_topic_id = (
         payload.topic_id if "topic_id" in payload.model_fields_set else mcq.topic_id
     )
+    source_fields_updated = bool({"source_id", "source_section_id"} & payload.model_fields_set)
+    target_source_id = payload.source_id if "source_id" in payload.model_fields_set else mcq.source_id
+    if "source_section_id" in payload.model_fields_set:
+        target_source_section_id = payload.source_section_id
+    elif "source_id" in payload.model_fields_set and payload.source_id != mcq.source_id:
+        target_source_section_id = None
+    else:
+        target_source_section_id = mcq.source_section_id
+    if "category_id" in payload.model_fields_set:
+        target_category_id = payload.category_id
+    elif (
+        "source_section_id" in payload.model_fields_set
+        and payload.source_section_id
+        and payload.source_section_id != mcq.source_section_id
+    ):
+        target_category_id = None
+    else:
+        target_category_id = mcq.category_id
+    source = db.get(McqSource, target_source_id) if target_source_id else None
+    source_section = (
+        db.get(McqSourceSection, target_source_section_id)
+        if target_source_section_id
+        else None
+    )
+    if source_fields_updated:
+        target_category_id, source, source_section = resolve_mcq_source(
+            db, target_source_id, target_source_section_id, target_category_id
+        )
+        mcq.category_id = target_category_id
+        previous_source = db.get(McqSource, mcq.source_id) if mcq.source_id else None
+        previous_section = (
+            db.get(McqSourceSection, mcq.source_section_id)
+            if mcq.source_section_id
+            else None
+        )
+        previous_labels = {
+            label for label in (
+                previous_source.name if previous_source else None,
+                previous_section.name if previous_section else None,
+            ) if label
+        }
+        mcq.tags = source_tags(
+            [tag for tag in (mcq.tags or []) if tag not in previous_labels],
+            source,
+            source_section,
+        )
+        mcq.source_id = source.id if source else None
+        mcq.source_section_id = source_section.id if source_section else None
+    elif "category_id" in payload.model_fields_set:
+        if payload.category_id is None or not db.get(Category, payload.category_id):
+            raise HTTPException(status_code=404, detail="Category not found.")
+        mcq.category_id = payload.category_id
+    if "reference_detail" in payload.model_fields_set:
+        mcq.reference_detail = (payload.reference_detail or "").strip() or None
     if target_topic_id is not None:
         topic = db.get(Topic, target_topic_id)
         target_category_id = payload.category_id or mcq.category_id
