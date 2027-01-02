@@ -20,6 +20,13 @@
     "/analytics": "Analytics & History",
     "/admin": "Admin & RBAC",
   };
+  const HOME_ONLY_SECTION_IDS = [
+    "rom-premium-home",
+    "rom-inc2-root",
+    "r7-specialized-root",
+    "r5-ecosystem-root",
+    "r8-admin-root",
+  ];
 
   const state = {
     user: null,
@@ -31,8 +38,8 @@
     // Practice session
     practice: {
       active: false,
-      questions: [],
-      index: 0,
+      items: [],
+      idx: 0,
       answers: {}, // mcq_id -> { selected, is_correct }
       config: { category_ids: [], difficulty: "", count: 10, mode: "all" },
     },
@@ -84,6 +91,18 @@
     // PDF staging
     pdfStaging: null,
   };
+
+  function updateHomeOnlySectionVisibility() {
+    const hasActiveQuestion =
+      state.practice.active &&
+      state.practice.idx >= 0 &&
+      state.practice.idx < state.practice.items.length;
+    const showHomeSections = state.route === "/" && !hasActiveQuestion;
+    HOME_ONLY_SECTION_IDS.forEach((id) => {
+      const section = document.getElementById(id);
+      if (section) section.classList.toggle("hidden", !showHomeSections);
+    });
+  }
 
   // ---------- Utilities ----------
 
@@ -402,6 +421,7 @@
       // keep timer running in background if exam active
     }
     renderCurrentRoute();
+    updateHomeOnlySectionVisibility();
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
@@ -562,10 +582,11 @@
               ["all", "All Published MCQs"],
               ["bookmarked", "Bookmarked Only"],
               ["incorrect", "Missed / Incorrect Review"],
+              ["revision", "Revision Due"],
             ]
               .map(
                 ([val, label]) =>
-                  `<button type="button" class="chip ${cfg.mode === val ? "selected" : ""}" data-pmode="${val}">${label}</button>`
+                  `<button type="button" class="chip ${cfg.mode === val ? "selected" : ""}" data-pmode="${val}" aria-pressed="${cfg.mode === val}">${label}</button>`
               )
               .join("")}
           </div>
@@ -651,22 +672,15 @@
     startPracticeSession();
   };
 
-  window.addEventListener("popstate", function(e) {
-    if (typeof state !== "undefined" && state.practice && state.practice.active) {
-      if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
-      state.practice.active = false;
-      if (typeof navigate === "function") navigate("/practice", false);
-      if (typeof renderPractice === "function") renderPractice();
-    }
-  }, true);
-
   async function startPracticeSession() {
     if (window.history && window.history.pushState && (!window.history.state || !window.history.state.romPracticeSession)) {
       window.history.pushState({ romPracticeSession: true }, "", "/practice");
     }
     const cfg = state.practice.config;
     const params = new URLSearchParams({ count: String(cfg.count), mode: cfg.mode });
-    if (cfg.category_ids.length) params.set("category_ids", cfg.category_ids.join(","));
+    if (cfg.mode !== "revision" && cfg.category_ids.length) {
+      params.set("category_ids", cfg.category_ids.join(","));
+    }
     if (cfg.difficulty) params.set("difficulty", cfg.difficulty);
 
     try {
@@ -677,10 +691,11 @@
         renderPractice();
         return;
       }
-      state.practice.questions = data.items;
-      state.practice.index = 0;
+      state.practice.items = data.items;
+      state.practice.idx = 0;
       state.practice.answers = {};
       state.practice.active = true;
+      updateHomeOnlySectionVisibility();
       renderPracticeRunner();
     } catch (err) {
       toast(err.message, "error");
@@ -690,8 +705,8 @@
   function renderPracticeRunner() {
     const root = $("#view-root");
     const p = state.practice;
-    if (p.index >= p.questions.length) {
-      const total = p.questions.length;
+    if (p.idx >= p.items.length) {
+      const total = p.items.length;
       const correct = Object.values(p.answers).filter((a) => a.is_correct).length;
       const pct = total ? Math.round((correct / total) * 100) : 0;
       root.innerHTML = `
@@ -718,23 +733,23 @@
         renderPractice();
       });
       $("#p-review-btn").addEventListener("click", () => {
-        p.index = 0;
+        p.idx = 0;
         renderPracticeRunner();
       });
       $("#p-home-btn").addEventListener("click", () => navigate("/"));
       return;
     }
 
-    const q = p.questions[p.index];
+    const q = p.items[p.idx];
     const ans = p.answers[q.id];
-    const pctDone = Math.round(((p.index + 1) / p.questions.length) * 100);
+    const pctDone = Math.round(((p.idx + 1) / p.items.length) * 100);
     const optKeys = Object.keys(q.options || {}).sort();
 
     root.innerHTML = `
       <div class="runner-single">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px;">
           <button type="button" class="btn btn-secondary btn-sm" id="p-exit-btn">← End Session</button>
-          <span class="mono muted" style="font-size:13px;">Question ${p.index + 1} / ${p.questions.length}</span>
+          <span class="mono muted" style="font-size:13px;">Question ${p.idx + 1} / ${p.items.length}</span>
         </div>
         <div class="progress-track" style="margin-bottom:16px;">
           <div class="progress-fill" style="width:${pctDone}%;"></div>
@@ -747,9 +762,14 @@
               <span class="badge badge-neutral">${esc(q.category_name)}</span>
               <span class="badge badge-${esc(q.difficulty)}">${esc(q.difficulty)}</span>
             </div>
-            <button type="button" class="btn btn-sm ${q.is_bookmarked ? "btn-accent" : "btn-secondary"}" id="p-bookmark-btn">
-              ${q.is_bookmarked ? "★ Saved" : "☆ Bookmark"}
-            </button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+              <button type="button" class="btn btn-sm ${q.is_bookmarked ? "btn-accent" : "btn-secondary"}" id="p-bookmark-btn">
+                ${q.is_bookmarked ? "★ Saved" : "☆ Bookmark"}
+              </button>
+              <button type="button" class="btn btn-sm btn-secondary" id="p-revision-btn" ${q.is_revision_queued ? "disabled" : ""}>
+                ${q.is_revision_queued ? "✓ Added to Revision" : "↻ Add to Revision"}
+              </button>
+            </div>
           </div>
 
           <div class="q-stem">${esc(q.question_text)}</div>
@@ -787,8 +807,8 @@
           }
 
           <div class="q-footer">
-            <button type="button" class="btn btn-secondary" id="p-prev-btn" ${p.index === 0 ? "disabled" : ""}>← Previous</button>
-            <button type="button" class="btn btn-primary" id="p-next-btn">${p.index === p.questions.length - 1 ? "Finish Summary" : "Next Question →"}</button>
+            <button type="button" class="btn btn-secondary" id="p-prev-btn" ${p.idx === 0 ? "disabled" : ""}>← Previous</button>
+            <button type="button" class="btn btn-primary" id="p-next-btn">${p.idx === p.items.length - 1 ? "Finish Summary" : "Next Question →"}</button>
           </div>
         </article>
       </div>
@@ -799,13 +819,13 @@
       renderPractice();
     });
     $("#p-prev-btn").addEventListener("click", () => {
-      if (p.index > 0) {
-        p.index--;
+      if (p.idx > 0) {
+        p.idx--;
         renderPracticeRunner();
       }
     });
     $("#p-next-btn").addEventListener("click", () => {
-      p.index++;
+      p.idx++;
       renderPracticeRunner();
     });
     $("#p-bookmark-btn").addEventListener("click", async () => {
@@ -817,6 +837,26 @@
         toast(err.message, "error");
       }
     });
+    $("#p-revision-btn").addEventListener("click", async (event) => {
+      const activeMcqId = state.practice.items[state.practice.idx]?.id;
+      if (!activeMcqId) {
+        toast("Could not identify the active MCQ.", "error");
+        return;
+      }
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await api(`/api/dashboard/revision-queue/${encodeURIComponent(activeMcqId)}`, {
+          method: "POST",
+        });
+        q.is_revision_queued = true;
+        button.textContent = "✓ Added to Revision";
+        if (window.ROMDashboardV2) await window.ROMDashboardV2.refresh();
+      } catch (err) {
+        button.disabled = false;
+        toast("Could not save to Revision: " + err.message, "error");
+      }
+    });
     $$(".option-btn[data-opt]").forEach((btn) => {
       btn.addEventListener("click", () => choosePracticeOption(btn.dataset.opt));
     });
@@ -824,7 +864,7 @@
 
   async function choosePracticeOption(optKey) {
     const p = state.practice;
-    const q = p.questions[p.index];
+    const q = p.items[p.idx];
     if (!q || p.answers[q.id]) return;
 
     const isCorrect = optKey === q.correct_option;
@@ -2610,9 +2650,28 @@
       openModal("Clinical Image", `<img class="lightbox-image" src="${esc(image.src)}" alt="${esc(image.alt)}" />`);
     });
 
-    window.addEventListener("popstate", () => {
-      if (state.user) navigate(window.location.pathname, false);
+    window.addEventListener("popstate", (event) => {
+      if (!state.user) return;
+      if (state.practice.active) {
+        event.stopImmediatePropagation();
+        state.practice.active = false;
+        if (window.location.pathname !== "/practice") {
+          window.history.replaceState({}, "", "/practice");
+        }
+        navigate("/practice", false);
+        return;
+      }
+      navigate(window.location.pathname, false);
     });
+
+    const appShell = $("#app-shell");
+    if (appShell) {
+      new MutationObserver(updateHomeOnlySectionVisibility).observe(appShell, {
+        childList: true,
+        subtree: true,
+      });
+    }
+    updateHomeOnlySectionVisibility();
 
     // Keyboard shortcuts in Practice Mode
     window.addEventListener("keydown", (e) => {
@@ -2620,13 +2679,13 @@
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
       const k = e.key.toUpperCase();
       if (["A", "B", "C", "D", "E"].includes(k)) {
-        const q = state.practice.questions[state.practice.index];
+        const q = state.practice.items[state.practice.idx];
         if (q && q.options && q.options[k]) choosePracticeOption(k);
       } else if (e.key === "ArrowRight") {
-        state.practice.index++;
+        state.practice.idx++;
         renderPracticeRunner();
-      } else if (e.key === "ArrowLeft" && state.practice.index > 0) {
-        state.practice.index--;
+      } else if (e.key === "ArrowLeft" && state.practice.idx > 0) {
+        state.practice.idx--;
         renderPracticeRunner();
       }
     });

@@ -57,7 +57,8 @@ def add_to_revision_queue(mcq_id: str, db: Session = Depends(get_db), user: User
     from app.models.learning import UserMcqSpacedRepetition
     uid = str(user.id)
     from datetime import timedelta
-    now = datetime.now(timezone.utc) - timedelta(minutes=1)
+    updated_at = datetime.now(timezone.utc)
+    next_review_at = updated_at - timedelta(minutes=1)
     row = db.scalars(
         select(UserMcqSpacedRepetition).where(
             UserMcqSpacedRepetition.user_id == uid,
@@ -65,7 +66,8 @@ def add_to_revision_queue(mcq_id: str, db: Session = Depends(get_db), user: User
         )
     ).first()
     if row:
-        row.next_review_at = now
+        row.next_review_at = next_review_at
+        row.updated_at = updated_at
         row.is_difficult = True
     else:
         row = UserMcqSpacedRepetition(
@@ -79,7 +81,8 @@ def add_to_revision_queue(mcq_id: str, db: Session = Depends(get_db), user: User
             correct_count=0,
             interval_days=0,
             ease_factor=2.5,
-            next_review_at=now,
+            next_review_at=next_review_at,
+            updated_at=updated_at,
         )
         db.add(row)
     db.commit()
